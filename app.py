@@ -18,6 +18,7 @@ import re
 import json
 import os
 import tempfile
+import subprocess
 from tkinter import simpledialog
 
 try:
@@ -117,7 +118,7 @@ class App(Root):
             window.title("Installed audiobooks — read only")
             window.geometry("760x400")
             tree=ttk.Treeview(window,columns=("size","bookmark","stats"),show="tree headings")
-            tree.heading("#0",text="Device file")
+            tree.heading("#0",text="Audiobook title")
             tree.heading("size",text="Size")
             tree.heading("bookmark",text="DB bookmark")
             tree.heading("stats",text="Stats bookmark (raw)")
@@ -135,7 +136,15 @@ class App(Root):
                     total+=n
                     size=f"{n/1024**2:.1f} MB"
                 ms=track["bookmark_ms"]
-                tree.insert("","end",text=Path(track["path"]).name,values=(size,f"{ms/1000:.1f} s",row["statistics"]["bookmark_raw"]))
+                title=Path(track["path"]).name
+                if path.is_relative_to(root) and path.is_file():
+                    try:
+                        info=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_entries","format_tags=title,album","-of","json",str(path)],text=True,timeout=5,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)))
+                        tags={k.lower():v for k,v in info.get("format",{}).get("tags",{}).items()}
+                        title=tags.get("title") or tags.get("album") or title
+                    except (OSError,ValueError,subprocess.SubprocessError):
+                        pass
+                tree.insert("","end",text=title,values=(size,f"{ms/1000:.1f} s",row["statistics"]["bookmark_raw"]))
             ttk.Label(window,text=f"{len(indices)} audiobook tracks · {total/1024**2:.1f} MB · Bookmark interpretation unverified").pack(pady=6)
         except Exception as e:
             messagebox.showerror("On iPod",str(e))
