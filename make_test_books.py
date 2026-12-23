@@ -1,5 +1,6 @@
 """Generate three spoken test books with embedded chapters using Windows SAPI and FFmpeg."""
 import argparse
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -21,9 +22,9 @@ def main():
             inputs = []
             for chapter in range(1, 4):
                 wav = root / f"{book}-{chapter}.wav"
-                script = "$v=New-Object -ComObject SAPI.SpVoice; $s=New-Object -ComObject SAPI.SpFileStream; $s.Open($args[0],3,$false); $v.AudioOutputStream=$s; $v.Speak($args[1]) | Out-Null; $s.Close()"
+                script = "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; try { $s.SetOutputToWaveFile($env:SB_WAV); $s.Speak($env:SB_TEXT) } finally { $s.Dispose() }"
                 speech = " ".join(f"Book {book}, chapter {chapter}, marker {n}." for n in range(1, 13))
-                run("powershell.exe", "-NoProfile", "-Command", "& {" + script + "}", str(wav), speech)
+                subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script], env=dict(os.environ,SB_WAV=str(wav),SB_TEXT=speech), check=True, timeout=120)
                 clip = root / f"{book}-{chapter}.m4a"
                 run("ffmpeg", "-nostdin", "-y", "-i", str(wav), "-af", "apad", "-t", "60", "-ac", "1", "-ar", "44100", "-c:a", "aac", "-b:a", "64k", str(clip))
                 run("ffmpeg", "-nostdin", "-y", "-i", str(clip), "-c:a", "libmp3lame", "-b:a", "64k", "-metadata", f"album={book}", "-metadata", f"track={chapter}", str(folder / f"{chapter:02}.mp3"))
