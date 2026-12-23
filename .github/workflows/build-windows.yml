@@ -47,3 +47,18 @@ jobs:
           path: dist/ShuffleBooks.exe
           if-no-files-found: error
           retention-days: 30
+      - name: Assemble portable test package
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Path portable
+          Copy-Item dist/ShuffleBooks.exe portable/
+          Copy-Item test-books portable/ -Recurse
+          Copy-Item QUICK_START.txt,HARDWARE_TEST.md portable/
+          Get-FileHash portable/ShuffleBooks.exe -Algorithm SHA256 | Format-List | Out-File portable/SHA256.txt
+          Compress-Archive -Path portable/* -DestinationPath ShuffleBooks-Portable-Test.zip
+      - name: Upload complete portable package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShuffleBooks-Portable-Test
+          path: ShuffleBooks-Portable-Test.zip
+          if-no-files-found: error
