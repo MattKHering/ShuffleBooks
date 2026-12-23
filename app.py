@@ -216,7 +216,10 @@ class App(Root):
         def work():
             try:
                 result=stage(device,books,output)
-                self.events.put((True,f"Preview saved to {output}. {result['progress']['retained']} existing records retained. No device writes."))
+                if result["status"]=="nothing_to_sync":
+                    self.events.put((True,"All selected audiobooks already exist. No changes needed."))
+                else:
+                    self.events.put((True,f"Preview saved to {output}. {result['progress']['retained']} existing records retained; {len(result.get('skipped',[]))} duplicates skipped. No device writes."))
             except Exception as e:
                 self.events.put((False,str(e)))
         threading.Thread(target=work,daemon=True).start()
