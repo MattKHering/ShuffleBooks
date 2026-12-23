@@ -12,7 +12,7 @@ class RemovalTransactionTests(unittest.TestCase):
         fixture.setUp()
         self.tmp=tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        root=Path(self.tmp.name)
+        root=Path(self.tmp.name).resolve()
         self.device=root/"ipod"
         self.backups=root/"backups"
         self.backups.mkdir()
@@ -54,7 +54,7 @@ class RemovalTransactionTests(unittest.TestCase):
     def test_database_failure(self):
         original=os.replace
         def fail(src,dst):
-            if Path(dst)==self.db/"iTunesSD":
+            if Path(dst).resolve()==(self.db/"iTunesSD").resolve():
                 raise OSError("Simulated write failure")
             return original(src,dst)
         with patch("removal_transaction.os.replace",side_effect=fail):
@@ -64,7 +64,7 @@ class RemovalTransactionTests(unittest.TestCase):
     def test_delete_failure(self):
         original=Path.unlink
         def fail(path,*args,**kwargs):
-            if path==self.media/"bravo.m4b":
+            if path.resolve()==(self.media/"bravo.m4b").resolve():
                 raise OSError("Simulated deletion failure")
             return original(path,*args,**kwargs)
         with patch("pathlib.Path.unlink",new=fail):
