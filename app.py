@@ -22,6 +22,8 @@ import json
 import os
 import tempfile
 import subprocess
+import logging
+from logging.handlers import RotatingFileHandler
 from tkinter import simpledialog
 
 try:
@@ -45,6 +47,13 @@ class App(Root):
         style.configure("Primary.TButton",font=("Segoe UI",10,"bold"),padding=(14,9))
         style.configure("TButton",padding=(9,6))
         self.library_path=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'ShuffleBooks'/'library.json'
+        try:
+            self.library_path.parent.mkdir(parents=True,exist_ok=True)
+            handler=RotatingFileHandler(self.library_path.parent/'diagnostics.log',maxBytes=512000,backupCount=2,encoding='utf-8')
+            logging.getLogger('shufflebooks').addHandler(handler)
+            logging.getLogger('shufflebooks').setLevel(logging.INFO)
+        except OSError:
+            pass
         self.books=[]
         self.library_error=None
         try:
@@ -196,7 +205,8 @@ class App(Root):
                                 outcome=remove_device_books(root,ids,folder,confirmed=True,expected_database=snapshot)
                                 self.events.put((True,f"Removed {outcome['removed_files']} audio files. Backup: {outcome['backup']}"))
                             except Exception as e:
-                                self.events.put((False,str(e)))
+                                logging.getLogger("shufflebooks").error("Operation failed: %s",type(e).__name__)
+0self.events.put((False,str(e)))
                         threading.Thread(target=work,daemon=True).start()
                         return
                     messagebox.showinfo("Removal preview",f"Playlists to remove: {len(result['remove_playlists'])}\nTracks to remove: {len(result['remove_track_ids'])}\nShared tracks protected: {len(result['retain_shared_track_ids'])}\nUnused media files: {len(result['unreferenced_media'])}\n\nPreview only. No files changed.",parent=window)
@@ -300,7 +310,8 @@ class App(Root):
                 result=convert(sources,output,root.name,bitrate)
                 self.events.put((True,result))
             except Exception as e:
-                self.events.put((False,str(e)))
+                logging.getLogger("shufflebooks").error("Operation failed: %s",type(e).__name__)
+0self.events.put((False,str(e)))
         threading.Thread(target=work,daemon=True).start()
 
     def remove(self):
@@ -339,7 +350,8 @@ class App(Root):
                 else:
                     self.events.put((True,f"Preview saved to {output}. {result['progress']['retained']} existing records retained; {len(result.get('skipped',[]))} duplicates skipped. No device writes."))
             except Exception as e:
-                self.events.put((False,str(e)))
+                logging.getLogger("shufflebooks").error("Operation failed: %s",type(e).__name__)
+0self.events.put((False,str(e)))
         threading.Thread(target=work,daemon=True).start()
 
     def sync(self):
@@ -373,7 +385,8 @@ class App(Root):
                 deploy(device,output,experimental=True)
                 self.events.put((True,f"Sync finished: {len(result['books'])} added, {len(result.get('skipped',[]))} skipped. Backup: {saved}. Playback compatibility unverified."))
             except Exception as e:
-                self.events.put((False,str(e)))
+                logging.getLogger("shufflebooks").error("Operation failed: %s",type(e).__name__)
+0self.events.put((False,str(e)))
         threading.Thread(target=work,daemon=True).start()
 
     def hardware(self):
@@ -403,7 +416,8 @@ class App(Root):
                     result=recover(device,folder,confirmed=True)
                 self.events.put((True,f"Operation finished: {result}. Hardware playback remains to be verified."))
             except Exception as e:
-                self.events.put((False,str(e)))
+                logging.getLogger("shufflebooks").error("Operation failed: %s",type(e).__name__)
+0self.events.put((False,str(e)))
         threading.Thread(target=work,daemon=True).start()
 
     def controls(self,enabled):
