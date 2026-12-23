@@ -24,6 +24,8 @@ jobs:
           .\build.ps1
       - name: Generate hardware test audiobooks
         run: python make_test_books.py --output test-books
+      - name: Verify generated test books
+        run: python verify_test_books.py test-books
       - name: Upload test books
         uses: actions/upload-artifact@v4
         with:
