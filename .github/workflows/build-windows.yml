@@ -50,13 +50,20 @@ jobs:
           path: dist/ShuffleBooks.exe
           if-no-files-found: error
           retention-days: 30
+      - name: Record audio dependency license and configuration
+        shell: powershell
+        run: |
+          ffmpeg -version | Out-File FFmpeg-build.txt
+          ffmpeg -L | Out-File FFmpeg-license.txt
+          ffprobe -version | Out-File FFprobe-build.txt
+          ffprobe -L | Out-File FFprobe-license.txt
       - name: Assemble portable test package
         shell: powershell
         run: |
           New-Item -ItemType Directory -Path portable
           Copy-Item dist/ShuffleBooks.exe portable/
           Copy-Item test-books portable/ -Recurse
-          Copy-Item QUICK_START.txt,HARDWARE_TEST.md portable/
+          Copy-Item QUICK_START.txt,HARDWARE_TEST.md,AUDIT.md,FFmpeg-build.txt,FFmpeg-license.txt,FFprobe-build.txt,FFprobe-license.txt portable/
           Get-FileHash portable/ShuffleBooks.exe -Algorithm SHA256 | Format-List | Out-File portable/SHA256.txt
           Compress-Archive -Path portable/* -DestinationPath ShuffleBooks-Portable-Test.zip
       - name: Upload complete portable package
