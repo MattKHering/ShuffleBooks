@@ -42,7 +42,7 @@ class FullBackupTests(unittest.TestCase):
         original=shutil.copytree
         def corrupt(src,dst,*args,**kwargs):
             result=original(src,dst,*args,**kwargs)
-            if Path(src)==self.device:
+            if Path(src).resolve()==self.device.resolve():
                 (Path(dst)/"music.m4a").write_bytes(b"corrupt")
             return result
         with patch("full_backup.shutil.copytree",side_effect=corrupt):
@@ -60,7 +60,7 @@ class FullBackupTests(unittest.TestCase):
         original=shutil.copytree
         def changed(src,dst,*args,**kwargs):
             result=original(src,dst,*args,**kwargs)
-            if Path(src)==self.device:
+            if Path(src).resolve()==self.device.resolve():
                 (self.device/"music.m4a").write_bytes(b"changed")
             return result
         with patch("full_backup.shutil.copytree",side_effect=changed):
