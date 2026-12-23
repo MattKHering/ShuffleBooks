@@ -1,0 +1,17 @@
+ShuffleBooks — experimental hardware preview
+
+No iTunes or Apple software required by ShuffleBooks.
+1. Extract the entire ZIP to a local Windows folder.
+2. Connect an accessible fourth-generation iPod Shuffle via USB.
+3. Open ShuffleBooks.exe and select Find iPod.
+4. Add the three sample M4B files from test-books.
+5. Select Preview sync to inspect the candidate without writing.
+6. Only if willing to risk experimental device changes, select Sync books.
+   Choose a local backup folder and type SYNC. Never disconnect during writes.
+7. Use Windows Safely Remove Hardware before unplugging.
+8. Test chapter navigation, switching books, independent resume positions,
+   power-off resume, and VoiceOver. See HARDWARE_TEST.md for details.
+
+Hardware compatibility is unverified. A verified file backup is not a raw
+disk image. Recovery is best-effort. Do not test on irreplaceable data.
+No cloud account or subscription is needed.
