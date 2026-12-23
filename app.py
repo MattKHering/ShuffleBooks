@@ -18,7 +18,14 @@ import os
 import tempfile
 from tkinter import simpledialog
 
-class App(tk.Tk):
+try:
+    from tkinterdnd2 import TkinterDnD, DND_FILES
+    Root=TkinterDnD.Tk
+except ImportError:
+    DND_FILES=None
+    Root=tk.Tk
+
+class App(Root):
     def __init__(self):
         super().__init__()
         self.title("ShuffleBooks — Preview")
@@ -68,6 +75,9 @@ class App(tk.Tk):
         self.library.heading("size",text="Size")
         self.library.column("size",width=110,stretch=False)
         self.library.grid(sticky="nsew")
+        if DND_FILES:
+            self.library.drop_target_register(DND_FILES)
+            self.library.dnd_bind("<<Drop>>",self.drop_files)
         self.status=tk.StringVar(value="Preview only — your iPod will not be modified.")
         ttk.Label(frame,textvariable=self.status,wraplength=650).grid(sticky="w",pady=12)
         self.preview_button=ttk.Button(frame,text="Prepare sync preview",command=self.preview)
@@ -123,9 +133,26 @@ class App(tk.Tk):
         self.render()
         self.save_library()
 
-    def import_folder(self):
+    def drop_files(self,event):
         if self.busy: return
-        folder=filedialog.askdirectory(title="Select folder containing audiobook chapters")
+        paths=[Path(p).resolve() for p in self.tk.splitlist(event.data)]
+        folders=[p for p in paths if p.is_dir()]
+        if folders:
+            if len(paths)!=1:
+                messagebox.showinfo('Import','Drop one chapter folder at a time, or multiple M4B files.')
+                return
+            self.import_folder(str(folders[0]))
+            return
+        if any(not p.is_file() or p.suffix.lower() not in ('.m4b','.m4a') for p in paths):
+            messagebox.showinfo('Import','Drop M4B/M4A files or a folder containing audio chapters.')
+            return
+        self.books=list(dict.fromkeys(self.books+paths))
+        self.render()
+        self.save_library()
+
+    def import_folder(self,folder=None):
+        if self.busy: return
+        if folder is None: folder=filedialog.askdirectory(title="Select folder containing audiobook chapters")
         if not folder: return
         root=Path(folder)
         def natural(p):
