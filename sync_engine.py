@@ -34,10 +34,22 @@ def stage(device, books, output):
                 return n
     entries=[]
     sources=[]
+    skipped=[]
+    known=set()
+    for track in existing["tracks"]:
+        relative=track["path"].lstrip("/").replace(":","/")
+        path=(device/relative).resolve()
+        if path.is_relative_to(device) and path.is_file() and path.suffix.lower() in (".m4b",".m4a"):
+            known.add(digest(path))
     for book in books:
         src=Path(book).resolve(strict=True)
         if not src.is_file() or src.suffix.lower() not in (".m4b",".m4a"):
             raise ValueError("Expected chaptered AAC audiobook")
+        fingerprint=digest(src)
+        if fingerprint in known:
+            skipped.append(src.name)
+            continue
+        known.add(fingerprint)
         info=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_format","-show_streams","-show_chapters","-of","json",str(src)],text=True))
         if not any(s.get("codec_name")=="aac" and s.get("codec_type")=="audio" for s in info["streams"]):
             raise ValueError("AAC audio required")
@@ -51,6 +63,8 @@ def stage(device, books, output):
         entries.append(dict(path="/"+relative,duration_ms=duration,dbid=track_id,playlist_id=ident(),title=src.stem))
         sources.append((src,relative))
     if not entries:
+        if skipped:
+            return dict(status="nothing_to_sync",skipped=skipped,progress=dict(retained=len(existing["tracks"]),added=0,removed=0))
         raise ValueError("No books selected")
     candidate=append_books(old,entries)
     candidate,newstats,summary=migrate(old,candidate,stats)
@@ -86,7 +100,7 @@ def stage(device, books, output):
         raise ValueError("Insufficient space including announcements")
     if dbfile.read_bytes()!=old or statsfile.read_bytes()!=stats:
         raise RuntimeError("Device database changed during staging; discard candidate")
-    manifest=dict(status="staged_only",required_bytes=required,books=entries,media=media,announcements=announcements,progress=summary,
+    manifest=dict(status="staged_only",skipped=skipped,required_bytes=required,books=entries,media=media,announcements=announcements,progress=summary,
         original_sha256={p.name:digest(p) for p in backup.iterdir()},
         candidate_sha256={p.name:digest(p) for p in target.iterdir()})
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf-8")
