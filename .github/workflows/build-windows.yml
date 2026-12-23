@@ -22,6 +22,14 @@ jobs:
         run: |
           $env:PATH = "$env:ChocolateyInstall\bin;$env:PATH"
           .\build.ps1
+      - name: Verify standalone executable
+        shell: powershell
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $report = Join-Path $PWD 'standalone-test.txt'
+          $p = Start-Process -FilePath .\dist\ShuffleBooks.exe -ArgumentList @('--self-test', ('"' + $report + '"')) -PassThru
+          if (!$p.WaitForExit(120000)) { $p.Kill(); throw 'Executable smoke test timed out' }
+          if ($p.ExitCode -ne 0 -or !(Test-Path $report) -or (Get-Content $report -Raw) -ne 'PASS') { throw 'Standalone smoke test failed' }
       - name: Generate hardware test audiobooks
         run: python make_test_books.py --output test-books
       - name: Verify generated test books
