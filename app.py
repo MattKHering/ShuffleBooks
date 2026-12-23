@@ -433,4 +433,19 @@ class App(Root):
         else: self.destroy()
 
 if __name__=="__main__":
-    App().mainloop()
+    import sys
+    if "--self-test" in sys.argv:
+        report=Path(sys.argv[sys.argv.index("--self-test")+1])
+        try:
+            import tkinterdnd2
+            for tool in ("ffmpeg","ffprobe"):
+                subprocess.check_output([tool,"-version"],stderr=subprocess.STDOUT,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),timeout=30)
+            root=TkinterDnD.Tk()
+            root.withdraw()
+            root.destroy()
+            report.write_text("PASS",encoding="utf-8")
+        except Exception as e:
+            report.write_text("FAIL: "+repr(e),encoding="utf-8")
+            sys.exit(1)
+    else:
+        App().mainloop()
