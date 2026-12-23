@@ -12,6 +12,8 @@ from deployment import deploy
 from recovery import recover
 from audio_conversion import convert
 from full_backup import backup
+from database import parse
+from playback_stats import parse as parse_stats, associate
 import re
 import json
 import os
@@ -60,6 +62,8 @@ class App(Root):
         self.device.bind("<<ComboboxSelected>>",lambda e:self.storage())
         self.refresh_button=ttk.Button(devicebar,text="Find iPod",command=self.refresh)
         self.refresh_button.grid(row=0,column=1,padx=(8,0))
+        self.installed_button=ttk.Button(devicebar,text="On iPod",command=self.installed)
+        self.installed_button.grid(row=0,column=2,padx=(8,0))
         self.space=tk.StringVar(value="Connect your Shuffle")
         ttk.Label(frame,textvariable=self.space).grid(sticky="w",pady=8)
         toolbar=ttk.Frame(frame)
@@ -98,6 +102,43 @@ class App(Root):
             self.storage()
         except Exception as e:
             self.status.set(str(e))
+
+    def installed(self):
+        if self.busy or not self.device.get():
+            messagebox.showinfo("On iPod","Select an iPod first.")
+            return
+        try:
+            root=Path(self.device.get()).resolve(strict=True)
+            db=root/"iPod_Control/iTunes"
+            database=parse((db/"iTunesSD").read_bytes())
+            stats=associate(database,parse_stats((db/"iTunesStats").read_bytes()))
+            indices={i for p in database["playlists"] if p["type"]==4 for i in p["tracks"]}
+            window=tk.Toplevel(self)
+            window.title("Installed audiobooks — read only")
+            window.geometry("760x400")
+            tree=ttk.Treeview(window,columns=("size","bookmark","stats"),show="tree headings")
+            tree.heading("#0",text="Device file")
+            tree.heading("size",text="Size")
+            tree.heading("bookmark",text="DB bookmark")
+            tree.heading("stats",text="Stats bookmark (raw)")
+            tree.column("#0",width=290)
+            for col in ("size","bookmark","stats"): tree.column(col,width=130)
+            tree.pack(fill="both",expand=True,padx=12,pady=12)
+            total=0
+            for i in sorted(indices):
+                track=database["tracks"][i]
+                row=stats[i]
+                path=(root/track["path"].lstrip("/").replace(":","/")).resolve()
+                size="Missing"
+                if path.is_relative_to(root) and path.is_file():
+                    n=path.stat().st_size
+                    total+=n
+                    size=f"{n/1024**2:.1f} MB"
+                ms=track["bookmark_ms"]
+                tree.insert("","end",text=Path(track["path"]).name,values=(size,f"{ms/1000:.1f} s",row["statistics"]["bookmark_raw"]))
+            ttk.Label(window,text=f"{len(indices)} audiobook tracks · {total/1024**2:.1f} MB · Bookmark interpretation unverified").pack(pady=6)
+        except Exception as e:
+            messagebox.showerror("On iPod",str(e))
 
     def storage(self):
         if not self.device.get():
@@ -255,7 +296,7 @@ class App(Root):
         threading.Thread(target=work,daemon=True).start()
 
     def controls(self,enabled):
-        for button in (self.refresh_button,self.add_button,self.folder_button,self.remove_button,self.preview_button,self.test_button):
+        for button in (self.refresh_button,self.installed_button,self.add_button,self.folder_button,self.remove_button,self.preview_button,self.test_button):
             button.configure(state="normal" if enabled else "disabled")
         self.device.configure(state="readonly" if enabled else "disabled")
 
