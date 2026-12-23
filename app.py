@@ -34,9 +34,16 @@ except ImportError:
 class App(Root):
     def __init__(self):
         super().__init__()
-        self.title("ShuffleBooks — Preview")
-        self.geometry("780x560")
-        self.minsize(600,440)
+        self.title("ShuffleBooks | Offline audiobook library")
+        self.geometry("900x650")
+        self.minsize(760,560)
+        style=ttk.Style(self)
+        if "clam" in style.theme_names(): style.theme_use("clam")
+        style.configure(".",font=("Segoe UI",10))
+        style.configure("Treeview",rowheight=34)
+        style.configure("Treeview.Heading",font=("Segoe UI",10,"bold"))
+        style.configure("Primary.TButton",font=("Segoe UI",10,"bold"),padding=(14,9))
+        style.configure("TButton",padding=(9,6))
         self.library_path=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'ShuffleBooks'/'library.json'
         self.books=[]
         self.library_error=None
@@ -57,7 +64,7 @@ class App(Root):
         frame.columnconfigure(0,weight=1)
         frame.rowconfigure(5,weight=1)
         ttk.Label(frame,text="ShuffleBooks",font=("Segoe UI",24,"bold")).grid(sticky="w")
-        ttk.Label(frame,text="Offline audiobook manager · Experimental preview").grid(sticky="w",pady=(0,18))
+        ttk.Label(frame,text="Your books. Your Shuffle. No iTunes.").grid(sticky="w",pady=(0,18))
         devicebar=ttk.Frame(frame)
         devicebar.grid(sticky="ew")
         devicebar.columnconfigure(0,weight=1)
@@ -78,23 +85,27 @@ class App(Root):
         self.add_button.pack(side="left")
         self.folder_button=ttk.Button(toolbar,text="Import chapter folder",command=self.import_folder)
         self.folder_button.pack(side="left",padx=8)
-        self.remove_button=ttk.Button(toolbar,text="Remove selected",command=self.remove)
+        self.remove_button=ttk.Button(toolbar,text="Remove from library",command=self.remove)
         self.remove_button.pack(side="left",padx=8)
         self.library=ttk.Treeview(frame,columns=("size",),show="tree headings",selectmode="extended")
-        self.library.heading("#0",text="Audiobook")
+        self.library.heading("#0",text="Local audiobook library")
         self.library.heading("size",text="Size")
-        self.library.column("size",width=110,stretch=False)
+        self.library.column("size",width=130,stretch=False)
+        self.library.column("#0",width=460)
+        self.library.tag_configure("missing",foreground="#a12622")
         self.library.grid(sticky="nsew")
         if DND_FILES:
             self.library.drop_target_register(DND_FILES)
             self.library.dnd_bind("<<Drop>>",self.drop_files)
-        self.status=tk.StringVar(value="Preview only — your iPod will not be modified.")
+        self.status=tk.StringVar(value="Add audiobooks or drop files into the library. Device writes require confirmation.")
         ttk.Label(frame,textvariable=self.status,wraplength=650).grid(sticky="w",pady=12)
-        self.preview_button=ttk.Button(frame,text="Prepare sync preview",command=self.preview)
-        self.preview_button.grid(sticky="e")
-        self.sync_button=ttk.Button(frame,text="Sync selected books (experimental)",command=self.sync)
-        self.sync_button.grid(sticky="e",pady=6)
-        self.test_button=ttk.Button(frame,text="Experimental hardware test",command=self.hardware)
+        actions=ttk.Frame(frame)
+        actions.grid(sticky="ew",pady=(4,0))
+        self.preview_button=ttk.Button(actions,text="Preview sync",command=self.preview)
+        self.preview_button.pack(side="left")
+        self.sync_button=ttk.Button(actions,text="Sync books (experimental)",command=self.sync,style="Primary.TButton")
+        self.sync_button.pack(side="right")
+        self.test_button=ttk.Button(frame,text="Advanced deployment / recovery",command=self.hardware)
         self.test_button.grid(sticky="e",pady=6)
         self.after(100,self.poll)
         self.refresh()
@@ -303,7 +314,7 @@ class App(Root):
         for i,p in enumerate(self.books):
             try: size=f"{p.stat().st_size/1024**2:.1f} MB"
             except OSError: size="Missing file"
-            self.library.insert("","end",iid=str(i),text=p.stem,values=(size,))
+            self.library.insert("","end",iid=str(i),text=p.stem,values=(size,),tags=("missing",) if not p.is_file() else ())
 
     def preview(self):
         if self.busy or not self.books or not self.device.get():
