@@ -440,8 +440,12 @@ if __name__=="__main__":
             import tkinterdnd2
             for tool in ("ffmpeg","ffprobe"):
                 subprocess.check_output([tool,"-version"],stderr=subprocess.STDOUT,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),timeout=30)
-            root=TkinterDnD.Tk()
+            root=App()
             root.withdraw()
+            root.update_idletasks()
+            root.update()
+            assert root.sync_button.winfo_exists()
+            assert root.eject_button.winfo_exists()
             root.destroy()
             report.write_text("PASS",encoding="utf-8")
         except Exception as e:
