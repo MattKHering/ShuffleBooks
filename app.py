@@ -10,6 +10,8 @@ from detect import detect
 from sync_engine import stage
 from deployment import deploy
 from recovery import recover
+from audio_conversion import convert
+import re
 from tkinter import simpledialog
 
 class App(tk.Tk):
@@ -44,6 +46,8 @@ class App(tk.Tk):
         toolbar.grid(sticky="ew",pady=8)
         self.add_button=ttk.Button(toolbar,text="Add audiobooks",command=self.add)
         self.add_button.pack(side="left")
+        self.folder_button=ttk.Button(toolbar,text="Import chapter folder",command=self.import_folder)
+        self.folder_button.pack(side="left",padx=8)
         self.remove_button=ttk.Button(toolbar,text="Remove selected",command=self.remove)
         self.remove_button.pack(side="left",padx=8)
         self.library=ttk.Treeview(frame,columns=("size",),show="tree headings",selectmode="extended")
@@ -85,6 +89,41 @@ class App(tk.Tk):
             if path not in self.books:
                 self.books.append(path)
         self.render()
+
+    def import_folder(self):
+        if self.busy: return
+        folder=filedialog.askdirectory(title="Select folder containing audiobook chapters")
+        if not folder: return
+        root=Path(folder)
+        def natural(p):
+            return [(0,int(x)) if x.isdigit() else (1,x.casefold()) for x in re.split(r"(\d+)",p.name)]
+        sources=sorted((p for p in root.iterdir() if p.is_file() and p.suffix.lower() in (".mp3",".m4a",".wav",".flac",".ogg")),key=natural)
+        if not sources:
+            messagebox.showinfo("Import","No supported audio chapters found.")
+            return
+        bitrate=simpledialog.askinteger("Compression","Choose 48, 64, 96 or 128 kbps",initialvalue=64)
+        if bitrate is None: return
+        if bitrate not in (48,64,96,128):
+            messagebox.showerror("Import","Choose one of the listed bitrates.")
+            return
+        name=filedialog.asksaveasfilename(title="Save converted audiobook locally",initialfile=root.name+".m4b",defaultextension=".m4b",filetypes=[("Audiobook","*.m4b")])
+        if not name: return
+        output=Path(name).resolve()
+        if any(output.is_relative_to(Path(d).resolve()) for d in detect()):
+            messagebox.showerror("Import","Save to your computer, not the iPod.")
+            return
+        if not messagebox.askokcancel("Chapter order","Convert in this order?\n"+"\n".join(p.name for p in sources[:15])+ (f"\n… and {len(sources)-15} more" if len(sources)>15 else "")):
+            return
+        self.busy=True
+        self.controls(False)
+        self.status.set("Converting chapters locally…")
+        def work():
+            try:
+                result=convert(sources,output,root.name,bitrate)
+                self.events.put((True,result))
+            except Exception as e:
+                self.events.put((False,str(e)))
+        threading.Thread(target=work,daemon=True).start()
 
     def remove(self):
         selected={int(i) for i in self.library.selection()}
@@ -142,7 +181,7 @@ class App(tk.Tk):
         threading.Thread(target=work,daemon=True).start()
 
     def controls(self,enabled):
-        for button in (self.refresh_button,self.add_button,self.remove_button,self.preview_button,self.test_button):
+        for button in (self.refresh_button,self.add_button,self.folder_button,self.remove_button,self.preview_button,self.test_button):
             button.configure(state="normal" if enabled else "disabled")
         self.device.configure(state="readonly" if enabled else "disabled")
 
@@ -151,6 +190,10 @@ class App(tk.Tk):
             ok,msg=self.events.get_nowait()
             self.busy=False
             self.controls(True)
+            if ok and isinstance(msg,Path):
+                if msg not in self.books: self.books.append(msg)
+                self.render()
+                msg=f"Converted and added {msg.name}"
             self.status.set(msg)
             if not ok: messagebox.showerror("Operation failed",msg)
         except queue.Empty: pass
@@ -158,7 +201,7 @@ class App(tk.Tk):
 
     def close(self):
         if self.busy:
-            messagebox.showinfo("ShuffleBooks","Wait for the local preview to finish.")
+            messagebox.showinfo("ShuffleBooks","Wait for the current operation to finish.")
         else: self.destroy()
 
 if __name__=="__main__":
