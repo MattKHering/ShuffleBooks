@@ -1,0 +1,103 @@
+"""Experimental in-memory writer. Never deploy directly to an iPod."""
+import struct
+from pathlib import PurePosixPath
+from database import parse, DatabaseError
+
+def u32(data, offset):
+    return struct.unpack_from("<I", data, offset)[0]
+
+def put(data, offset, value):
+    struct.pack_into("<I", data, offset, value)
+
+def append_books(original, books):
+    """books: iterable of dicts(path, duration_ms, dbid, playlist_id).
+    Each book is one chaptered AAC file. IDs must be unique nonzero uint64.
+    Returns candidate bytes only; does not copy media or write statistics.
+    """
+    parsed = parse(original)
+    th, ph = u32(original,36), u32(original,40)
+    tc, pc = len(parsed["tracks"]), len(parsed["playlists"])
+    if u32(original,8)!=64 or th!=64 or u32(original,th+4)!=20+4*tc or u32(original,ph+4)!=20+4*pc:
+        raise DatabaseError("Unsupported header layout")
+    tracks = [bytearray(original[t["offset"]:t["offset"]+u32(original,t["offset"]+4)]) for t in parsed["tracks"]]
+    playlists=[]
+    for i in range(pc):
+        pos=u32(original,ph+20+4*i)
+        playlists.append(bytearray(original[pos:pos+u32(original,pos+4)]))
+    # Refuse layouts with unknown padding or trailing bytes rather than discard them.
+    def contiguous(records, start, end, offsets):
+        for record, offset in zip(records,offsets):
+            if offset!=start:
+                raise DatabaseError("Unsupported padding")
+            start+=len(record)
+        if start!=end:
+            raise DatabaseError("Unsupported trailing bytes")
+    contiguous(tracks,th+20+4*tc,ph,[t["offset"] for t in parsed["tracks"]])
+    contiguous(playlists,ph+20+4*pc,len(original),[u32(original,ph+20+4*i) for i in range(pc)])
+    if any(p["type"] not in (1,2,4) for p in parsed["playlists"]):
+        raise DatabaseError("Unsupported playlist types")
+    ids={int(t["dbid"],16) for t in parsed["tracks"]}|{int(p["dbid"],16) for p in parsed["playlists"]}
+    paths={t["path"].casefold() for t in parsed["tracks"]}
+    album=max((t["album_id"] for t in parsed["tracks"]),default=0)
+    for book in books:
+        path=book["path"]
+        pp=PurePosixPath(path)
+        raw=path.encode("utf-8")
+        if not path.startswith("/iPod_Control/Music/") or ".." in pp.parts or "\\" in path or "\0" in path or pp.suffix.lower() not in (".m4a",".m4b") or len(raw)>255 or path.casefold() in paths:
+            raise ValueError("Invalid or duplicate media path")
+        duration=book["duration_ms"]
+        if not 0<duration<2**32:
+            raise ValueError("Invalid duration")
+        for ident in (book["dbid"],book["playlist_id"]):
+            if not 0<ident<2**64 or ident in ids:
+                raise ValueError("Invalid or duplicate ID")
+            ids.add(ident)
+        paths.add(path.casefold())
+        album+=1
+        t=bytearray(372)
+        t[:4]=b"rths"
+        put(t,4,372)
+        put(t,12,duration)
+        put(t,20,2)
+        t[24:24+len(raw)]=raw
+        t[285]=1
+        put(t,312,album)
+        struct.pack_into("<H",t,316,1)
+        struct.pack_into("<Q",t,328,book["dbid"])
+        p=bytearray(48)
+        p[:4]=b"lphs"
+        put(p,4,48)
+        put(p,8,1)
+        struct.pack_into("<Q",p,16,book["playlist_id"])
+        put(p,24,4)
+        put(p,44,len(tracks))
+        tracks.append(t)
+        playlists.append(p)
+    def section(header, records, start):
+        h=bytearray(header)
+        put(h,4,20+4*len(records))
+        put(h,8,len(records))
+        offset=start+20+4*len(records)
+        for record in records:
+            h.extend(struct.pack("<I",offset))
+            offset+=len(record)
+        return h+b"".join(records)
+    head=bytearray(original[:64])
+    put(head,12,len(tracks))
+    put(head,16,len(playlists))
+    ts=section(original[th:th+20],tracks,64)
+    newph=64+len(ts)
+    put(head,40,newph)
+    phead=bytearray(original[ph:ph+20])
+    # Count non-audiobook playlists; documented sentinel when none.
+    nonbooks=sum(u32(p,24)!=4 for p in playlists)
+    struct.pack_into("<H",phead,16,nonbooks or 0xffff)
+    ps=section(phead,playlists,newph)
+    candidate=bytes(head+ts+ps)
+    check=parse(candidate)
+    if len(check["tracks"])!=len(tracks) or len(check["playlists"])!=len(playlists):
+        raise DatabaseError("Candidate validation failed")
+    for before,after in zip(parsed["tracks"],check["tracks"]):
+        if any(before[k]!=after[k] for k in before if k!="offset"):
+            raise DatabaseError("Existing track changed")
+    return candidate
