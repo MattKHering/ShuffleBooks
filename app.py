@@ -7,6 +7,7 @@ import threading
 import queue
 import uuid
 from detect import detect
+from eject import eject
 from sync_engine import stage
 from deployment import deploy
 from recovery import recover
@@ -67,6 +68,8 @@ class App(Root):
         self.refresh_button.grid(row=0,column=1,padx=(8,0))
         self.installed_button=ttk.Button(devicebar,text="On iPod",command=self.installed)
         self.installed_button.grid(row=0,column=2,padx=(8,0))
+        self.eject_button=ttk.Button(devicebar,text="Eject",command=self.eject_device)
+        self.eject_button.grid(row=0,column=3,padx=(8,0))
         self.space=tk.StringVar(value="Connect your Shuffle")
         ttk.Label(frame,textvariable=self.space).grid(sticky="w",pady=8)
         toolbar=ttk.Frame(frame)
@@ -194,6 +197,15 @@ class App(Root):
         except Exception as e:
             messagebox.showerror("On iPod",str(e))
 
+    def eject_device(self):
+        if self.busy or not self.device.get(): return
+        try:
+            result=eject(self.device.get())
+            self.device.set("")
+            self.storage()
+            self.status.set(result)
+        except Exception as e:
+            messagebox.showwarning("Eject",f"Could not confirm ejection: {e}. Use Windows Safely Remove Hardware before unplugging.")
     def storage(self):
         if not self.device.get():
             self.space.set("Select an accessible iPod")
@@ -384,7 +396,7 @@ class App(Root):
         threading.Thread(target=work,daemon=True).start()
 
     def controls(self,enabled):
-        for button in (self.refresh_button,self.installed_button,self.add_button,self.folder_button,self.remove_button,self.preview_button,self.sync_button,self.test_button):
+        for button in (self.refresh_button,self.installed_button,self.eject_button,self.add_button,self.folder_button,self.remove_button,self.preview_button,self.sync_button,self.test_button):
             button.configure(state="normal" if enabled else "disabled")
         self.device.configure(state="readonly" if enabled else "disabled")
 
