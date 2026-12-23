@@ -8,6 +8,9 @@ import queue
 import uuid
 from detect import detect
 from sync_engine import stage
+from deployment import deploy
+from recovery import recover
+from tkinter import simpledialog
 
 class App(tk.Tk):
     def __init__(self):
@@ -52,6 +55,8 @@ class App(tk.Tk):
         ttk.Label(frame,textvariable=self.status,wraplength=650).grid(sticky="w",pady=12)
         self.preview_button=ttk.Button(frame,text="Prepare sync preview",command=self.preview)
         self.preview_button.grid(sticky="e")
+        self.test_button=ttk.Button(frame,text="Experimental hardware test",command=self.hardware)
+        self.test_button.grid(sticky="e",pady=6)
         self.after(100,self.poll)
         self.refresh()
 
@@ -113,8 +118,31 @@ class App(tk.Tk):
                 self.events.put((False,str(e)))
         threading.Thread(target=work,daemon=True).start()
 
+    def hardware(self):
+        if self.busy or not self.device.get():
+            messagebox.showinfo("Hardware test","Select an iPod first.")
+            return
+        choice=messagebox.askyesnocancel("Experimental hardware test","Hardware compatibility is unverified. Back up ALL files on the iPod before proceeding.\n\nYes: deploy a staged package.\nNo: recover an interrupted deployment.\nCancel: leave device unchanged.")
+        if choice is None: return
+        folder=filedialog.askdirectory(title="Select existing ShuffleBooks staging package")
+        if not folder: return
+        operation="DEPLOY" if choice else "RECOVER"
+        if simpledialog.askstring("Confirm experimental write",f"Type {operation} to confirm. Do not disconnect during operation.")!=operation:
+            return
+        device=self.device.get()
+        self.busy=True
+        self.controls(False)
+        self.status.set("Experimental device operation in progress. Do not disconnect.")
+        def work():
+            try:
+                result=deploy(device,folder,experimental=True) if choice else recover(device,folder,confirmed=True)
+                self.events.put((True,f"Operation finished: {result}. Hardware playback remains to be verified."))
+            except Exception as e:
+                self.events.put((False,str(e)))
+        threading.Thread(target=work,daemon=True).start()
+
     def controls(self,enabled):
-        for button in (self.refresh_button,self.add_button,self.remove_button,self.preview_button):
+        for button in (self.refresh_button,self.add_button,self.remove_button,self.preview_button,self.test_button):
             button.configure(state="normal" if enabled else "disabled")
         self.device.configure(state="readonly" if enabled else "disabled")
 
@@ -124,7 +152,7 @@ class App(tk.Tk):
             self.busy=False
             self.controls(True)
             self.status.set(msg)
-            if not ok: messagebox.showerror("Preview failed",msg)
+            if not ok: messagebox.showerror("Operation failed",msg)
         except queue.Empty: pass
         self.after(100,self.poll)
 
