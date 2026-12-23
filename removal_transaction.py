@@ -1,0 +1,67 @@
+"""Experimental removal transaction. Physical compatibility unverified."""
+import json
+import os
+from pathlib import Path
+from full_backup import backup, digest
+from removal_writer import remove_books
+
+def remove(device,playlist_ids,backup_destination,*,confirmed=False):
+    if not confirmed:
+        raise ValueError("Explicit removal confirmation required")
+    root=Path(device).resolve(strict=True)
+    db=root/"iPod_Control/iTunes"
+    sd,stats=db/"iTunesSD",db/"iTunesStats"
+    old,oldstats=sd.read_bytes(),stats.read_bytes()
+    candidate,newstats,plan,summary=remove_books(old,oldstats,playlist_ids)
+    saved=backup(root,backup_destination)
+    if sd.read_bytes()!=old or stats.read_bytes()!=oldstats:
+        raise RuntimeError("Database changed during backup")
+    files=[]
+    for name in plan["unreferenced_media"]:
+        p=(root/name.lstrip("/").replace(":","/")).resolve(strict=True)
+        if not p.is_relative_to(root/"iPod_Control/Music") or not p.is_file():
+            raise ValueError("Unsafe media path")
+        copy=saved/"device"/p.relative_to(root)
+        if digest(p)!=digest(copy):
+            raise ValueError("Media differs from verified backup")
+        files.append((p,copy))
+    journal=saved/"removal-journal.json"
+    with journal.open("x",encoding="utf-8") as f:
+        json.dump({"state":"pending","device":str(root),"files":[str(p.relative_to(root)) for p,_ in files]},f)
+        f.flush()
+        os.fsync(f.fileno())
+    def replace(path,data):
+        tmp=path.with_name(path.name+".shufflebooks-remove.tmp")
+        with tmp.open("xb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp,path)
+    changed=[]
+    deleted=[]
+    try:
+        if sd.read_bytes()!=old or stats.read_bytes()!=oldstats:
+            raise RuntimeError("Database changed before removal")
+        for path,data,original in ((stats,newstats,oldstats),(sd,candidate,old)):
+            replace(path,data)
+            changed.append((path,original))
+            if path.read_bytes()!=data:
+                raise IOError("Database verification failed")
+        for p,copy in files:
+            if digest(p)!=digest(copy):
+                raise IOError("Media changed before deletion")
+            p.unlink()
+            deleted.append((p,copy))
+    except Exception as exc:
+        errors=[]
+        for p,copy in reversed(deleted):
+            try:
+                replace(p,copy.read_bytes())
+            except Exception as e: errors.append(str(e))
+        for p,data in reversed(changed):
+            try: replace(p,data)
+            except Exception as e: errors.append(str(e))
+        (saved/"removal-result.txt").write_text("rollback incomplete: "+"; ".join(errors) if errors else "rolled back",encoding="utf-8")
+        raise RuntimeError(f"Removal failed; backup: {saved}; rollback errors: {errors}") from exc
+    (saved/"removal-result.txt").write_text("committed",encoding="utf-8")
+    return {"backup":str(saved),"progress":summary,"removed_files":len(deleted)}
