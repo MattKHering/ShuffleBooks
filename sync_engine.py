@@ -1,0 +1,82 @@
+"""Offline sync staging. Device deployment deliberately disabled."""
+import hashlib
+import json
+import shutil
+import subprocess
+import uuid
+from pathlib import Path
+from database import parse
+from database_writer import append_books
+from bookmarks import migrate
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f,"sha256").hexdigest()
+
+def stage(device, books, output):
+    device=Path(device).resolve(strict=True)
+    output=Path(output).resolve()
+    if output==device or device in output.parents:
+        raise ValueError("Staging must be outside device")
+    dbdir=device/"iPod_Control"/"iTunes"
+    dbfile=dbdir/"iTunesSD"
+    statsfile=dbdir/"iTunesStats"
+    old=dbfile.read_bytes()
+    stats=statsfile.read_bytes()
+    existing=parse(old)
+    ids={int(t["dbid"],16) for t in existing["tracks"]}|{int(p["dbid"],16) for p in existing["playlists"]}
+    def ident():
+        while True:
+            n=uuid.uuid4().int & ((1<<64)-1)
+            if n and n not in ids:
+                ids.add(n)
+                return n
+    entries=[]
+    sources=[]
+    for book in books:
+        src=Path(book).resolve(strict=True)
+        if not src.is_file() or src.suffix.lower() not in (".m4b",".m4a"):
+            raise ValueError("Expected chaptered AAC audiobook")
+        info=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_format","-show_streams","-show_chapters","-of","json",str(src)],text=True))
+        if not any(s.get("codec_name")=="aac" and s.get("codec_type")=="audio" for s in info["streams"]):
+            raise ValueError("AAC audio required")
+        if not info.get("chapters"):
+            raise ValueError("Embedded chapters required")
+        duration=round(float(info["format"]["duration"])*1000)
+        track_id=ident()
+        relative=f"iPod_Control/Music/F00/SB{track_id:016x}.m4b"
+        if (device/relative).exists():
+            raise ValueError("Destination already exists")
+        entries.append(dict(path="/"+relative,duration_ms=duration,dbid=track_id,playlist_id=ident()))
+        sources.append((src,relative))
+    if not entries:
+        raise ValueError("No books selected")
+    candidate=append_books(old,entries)
+    candidate,newstats,summary=migrate(old,candidate,stats)
+    required=sum(s.stat().st_size for s,_ in sources)+len(candidate)+len(newstats)
+    if shutil.disk_usage(device).free<required:
+        raise ValueError("Insufficient device space")
+    output.mkdir(parents=True,exist_ok=False)
+    backup=output/"original"
+    backup.mkdir()
+    (backup/"iTunesSD").write_bytes(old)
+    (backup/"iTunesStats").write_bytes(stats)
+    target=output/"candidate"/"iPod_Control"/"iTunes"
+    target.mkdir(parents=True)
+    (target/"iTunesSD").write_bytes(candidate)
+    (target/"iTunesStats").write_bytes(newstats)
+    media=[]
+    for src,relative in sources:
+        dst=output/"candidate"/relative
+        dst.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(src,dst)
+        if digest(src)!=digest(dst):
+            raise IOError("Media copy verification failed")
+        media.append(dict(path=relative,sha256=digest(dst)))
+    if dbfile.read_bytes()!=old or statsfile.read_bytes()!=stats:
+        raise RuntimeError("Device database changed during staging; discard candidate")
+    manifest=dict(status="staged_only",required_bytes=required,books=entries,media=media,progress=summary,
+        original_sha256={p.name:digest(p) for p in backup.iterdir()},
+        candidate_sha256={p.name:digest(p) for p in target.iterdir()})
+    (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf-8")
+    return manifest
