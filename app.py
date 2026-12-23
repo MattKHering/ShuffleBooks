@@ -88,6 +88,8 @@ class App(Root):
         ttk.Label(frame,textvariable=self.status,wraplength=650).grid(sticky="w",pady=12)
         self.preview_button=ttk.Button(frame,text="Prepare sync preview",command=self.preview)
         self.preview_button.grid(sticky="e")
+        self.sync_button=ttk.Button(frame,text="Sync selected books (experimental)",command=self.sync)
+        self.sync_button.grid(sticky="e",pady=6)
         self.test_button=ttk.Button(frame,text="Experimental hardware test",command=self.hardware)
         self.test_button.grid(sticky="e",pady=6)
         self.after(100,self.poll)
@@ -293,6 +295,40 @@ class App(Root):
                 self.events.put((False,str(e)))
         threading.Thread(target=work,daemon=True).start()
 
+    def sync(self):
+        if self.busy or not self.device.get() or not self.books:
+            messagebox.showinfo("Sync","Select an iPod and audiobook files.")
+            return
+        device=self.device.get()
+        books=[self.books[int(i)] for i in self.library.selection()] or list(self.books)
+        if any(not p.is_file() for p in books):
+            messagebox.showerror("Sync","Selected audiobook files are missing.")
+            return
+        folder=filedialog.askdirectory(title="Choose local backup and staging destination")
+        if not folder: return
+        root=Path(folder).resolve()
+        if root.is_relative_to(Path(device).resolve()):
+            messagebox.showerror("Sync","Choose a destination outside the iPod.")
+            return
+        if simpledialog.askstring("Experimental sync",f"Prepare and transfer {len(books)} selected books after a verified backup. Hardware compatibility is unverified. Type SYNC to confirm.")!="SYNC":
+            return
+        self.busy=True
+        self.controls(False)
+        self.status.set("Preparing sync and verified backup. Do not disconnect.")
+        def work():
+            try:
+                output=root/("ShuffleBooks-"+uuid.uuid4().hex)
+                result=stage(device,books,output)
+                if result["status"]=="nothing_to_sync":
+                    self.events.put((True,"All selected audiobooks already exist. No changes made."))
+                    return
+                saved=backup(device,root)
+                deploy(device,output,experimental=True)
+                self.events.put((True,f"Sync finished: {len(result['books'])} added, {len(result.get('skipped',[]))} skipped. Backup: {saved}. Playback compatibility unverified."))
+            except Exception as e:
+                self.events.put((False,str(e)))
+        threading.Thread(target=work,daemon=True).start()
+
     def hardware(self):
         if self.busy or not self.device.get():
             messagebox.showinfo("Hardware test","Select an iPod first.")
@@ -324,7 +360,7 @@ class App(Root):
         threading.Thread(target=work,daemon=True).start()
 
     def controls(self,enabled):
-        for button in (self.refresh_button,self.installed_button,self.add_button,self.folder_button,self.remove_button,self.preview_button,self.test_button):
+        for button in (self.refresh_button,self.installed_button,self.add_button,self.folder_button,self.remove_button,self.preview_button,self.sync_button,self.test_button):
             button.configure(state="normal" if enabled else "disabled")
         self.device.configure(state="readonly" if enabled else "disabled")
 
