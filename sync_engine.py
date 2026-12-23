@@ -8,6 +8,7 @@ from pathlib import Path
 from database import parse
 from database_writer import append_books
 from bookmarks import migrate
+from voiceover import generate
 
 def digest(path):
     with path.open("rb") as f:
@@ -47,7 +48,7 @@ def stage(device, books, output):
         relative=f"iPod_Control/Music/F00/SB{track_id:016x}.m4b"
         if (device/relative).exists():
             raise ValueError("Destination already exists")
-        entries.append(dict(path="/"+relative,duration_ms=duration,dbid=track_id,playlist_id=ident()))
+        entries.append(dict(path="/"+relative,duration_ms=duration,dbid=track_id,playlist_id=ident(),title=src.stem))
         sources.append((src,relative))
     if not entries:
         raise ValueError("No books selected")
@@ -73,9 +74,19 @@ def stage(device, books, output):
         if digest(src)!=digest(dst):
             raise IOError("Media copy verification failed")
         media.append(dict(path=relative,sha256=digest(dst)))
+    announcements=[]
+    for entry in entries:
+        voice=generate(entry["title"],entry["playlist_id"],output/"candidate")
+        relative=voice.relative_to(output/"candidate").as_posix()
+        if (device/relative).exists():
+            raise ValueError("VoiceOver destination already exists")
+        required+=voice.stat().st_size
+        announcements.append(dict(path=relative,sha256=digest(voice)))
+    if shutil.disk_usage(device).free<required:
+        raise ValueError("Insufficient space including announcements")
     if dbfile.read_bytes()!=old or statsfile.read_bytes()!=stats:
         raise RuntimeError("Device database changed during staging; discard candidate")
-    manifest=dict(status="staged_only",required_bytes=required,books=entries,media=media,progress=summary,
+    manifest=dict(status="staged_only",required_bytes=required,books=entries,media=media,announcements=announcements,progress=summary,
         original_sha256={p.name:digest(p) for p in backup.iterdir()},
         candidate_sha256={p.name:digest(p) for p in target.iterdir()})
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf-8")
