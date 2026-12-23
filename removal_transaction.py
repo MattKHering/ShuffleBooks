@@ -5,13 +5,15 @@ from pathlib import Path
 from full_backup import backup, digest
 from removal_writer import remove_books
 
-def remove(device,playlist_ids,backup_destination,*,confirmed=False):
+def remove(device,playlist_ids,backup_destination,*,confirmed=False,expected_database=None):
     if not confirmed:
         raise ValueError("Explicit removal confirmation required")
     root=Path(device).resolve(strict=True)
     db=root/"iPod_Control/iTunes"
     sd,stats=db/"iTunesSD",db/"iTunesStats"
     old,oldstats=sd.read_bytes(),stats.read_bytes()
+    if expected_database is not None and old!=expected_database:
+        raise RuntimeError("Device inventory changed since selection")
     candidate,newstats,plan,summary=remove_books(old,oldstats,playlist_ids)
     saved=backup(root,backup_destination)
     if sd.read_bytes()!=old or stats.read_bytes()!=oldstats:
