@@ -38,6 +38,16 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.run_recovery()
         self.assertEqual((self.db/"iTunesStats").read_bytes(),self.fixture.newstats)
 
+    def test_corrupt_backup(self):
+        (self.package/"original/iTunesStats").write_bytes(b"corrupt")
+        with self.assertRaises(ValueError): self.run_recovery()
+        self.assertEqual((self.db/"iTunesStats").read_bytes(),self.fixture.newstats)
+    def test_journal_path_mismatch(self):
+        state=json.loads(self.journal.read_text(encoding="utf-8"))
+        state["new_files"]=["../outside"]
+        self.journal.write_text(json.dumps(state),encoding="utf-8")
+        with self.assertRaises(ValueError): self.run_recovery()
+        self.assertEqual((self.db/"iTunesStats").read_bytes(),self.fixture.newstats)
     def test_confirmation_required(self):
         with self.assertRaises(PermissionError): recover(self.device,self.package)
 
