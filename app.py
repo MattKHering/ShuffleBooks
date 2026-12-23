@@ -12,6 +12,7 @@ from deployment import deploy
 from recovery import recover
 from audio_conversion import convert
 from full_backup import backup
+from removal_plan import plan as plan_removal
 from database import parse
 from playback_stats import parse as parse_stats, associate
 import re
@@ -111,7 +112,8 @@ class App(Root):
         try:
             root=Path(self.device.get()).resolve(strict=True)
             db=root/"iPod_Control/iTunes"
-            database=parse((db/"iTunesSD").read_bytes())
+            snapshot=(db/"iTunesSD").read_bytes()
+            database=parse(snapshot)
             stats=associate(database,parse_stats((db/"iTunesStats").read_bytes()))
             indices={i for p in database["playlists"] if p["type"]==4 for i in p["tracks"]}
             window=tk.Toplevel(self)
@@ -144,7 +146,24 @@ class App(Root):
                         title=tags.get("title") or tags.get("album") or title
                     except (OSError,ValueError,subprocess.SubprocessError):
                         pass
-                tree.insert("","end",text=title,values=(size,f"{ms/1000:.1f} s",row["statistics"]["bookmark_raw"]))
+                tree.insert("","end",iid=str(i),text=title,values=(size,f"{ms/1000:.1f} s",row["statistics"]["bookmark_raw"]))
+            def preview_removal():
+                if self.busy: return
+                selected={int(i) for i in tree.selection()}
+                if not selected:
+                    messagebox.showinfo("Removal preview","Select an audiobook first.",parent=window)
+                    return
+                try:
+                    if (db/"iTunesSD").read_bytes()!=snapshot:
+                        raise ValueError("Device inventory changed. Reopen On iPod.")
+                    playlists=[p for p in database["playlists"] if p["type"]==4 and selected.intersection(p["tracks"])]
+                    if any(not set(p["tracks"]).issubset(selected) for p in playlists):
+                        raise ValueError("Select all tracks belonging to each affected audiobook playlist.")
+                    result=plan_removal(snapshot,[p["dbid"] for p in playlists])
+                    messagebox.showinfo("Removal preview",f"Playlists to remove: {len(result['remove_playlists'])}\nTracks to remove: {len(result['remove_track_ids'])}\nShared tracks protected: {len(result['retain_shared_track_ids'])}\nUnused media files: {len(result['unreferenced_media'])}\n\nPreview only. No files changed.",parent=window)
+                except Exception as e:
+                    messagebox.showerror("Removal preview",str(e),parent=window)
+            ttk.Button(window,text="Preview removal",command=preview_removal).pack(pady=6)
             ttk.Label(window,text=f"{len(indices)} audiobook tracks · {total/1024**2:.1f} MB · Bookmark interpretation unverified").pack(pady=6)
         except Exception as e:
             messagebox.showerror("On iPod",str(e))
