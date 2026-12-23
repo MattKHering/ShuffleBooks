@@ -11,6 +11,7 @@ from sync_engine import stage
 from deployment import deploy
 from recovery import recover
 from audio_conversion import convert
+from full_backup import backup
 import re
 import json
 import os
@@ -197,10 +198,12 @@ class App(tk.Tk):
         if self.busy or not self.device.get():
             messagebox.showinfo("Hardware test","Select an iPod first.")
             return
-        choice=messagebox.askyesnocancel("Experimental hardware test","Hardware compatibility is unverified. Back up ALL files on the iPod before proceeding.\n\nYes: deploy a staged package.\nNo: recover an interrupted deployment.\nCancel: leave device unchanged.")
+        choice=messagebox.askyesnocancel("Experimental hardware test","Hardware compatibility is unverified. Deployment first creates and verifies a local full-file backup.\n\nYes: deploy a staged package.\nNo: recover an interrupted deployment.\nCancel: leave device unchanged.")
         if choice is None: return
         folder=filedialog.askdirectory(title="Select existing ShuffleBooks staging package")
         if not folder: return
+        backup_folder=filedialog.askdirectory(title="Choose local destination for verified full-device backup") if choice else None
+        if choice and not backup_folder: return
         operation="DEPLOY" if choice else "RECOVER"
         if simpledialog.askstring("Confirm experimental write",f"Type {operation} to confirm. Do not disconnect during operation.")!=operation:
             return
@@ -210,7 +213,12 @@ class App(tk.Tk):
         self.status.set("Experimental device operation in progress. Do not disconnect.")
         def work():
             try:
-                result=deploy(device,folder,experimental=True) if choice else recover(device,folder,confirmed=True)
+                if choice:
+                    saved=backup(device,backup_folder)
+                    result=deploy(device,folder,experimental=True)
+                    result=f'{result}; verified backup: {saved}'
+                else:
+                    result=recover(device,folder,confirmed=True)
                 self.events.put((True,f"Operation finished: {result}. Hardware playback remains to be verified."))
             except Exception as e:
                 self.events.put((False,str(e)))
