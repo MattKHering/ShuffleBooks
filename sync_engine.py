@@ -36,6 +36,7 @@ def stage(device, books, output):
     sources=[]
     skipped=[]
     known=set()
+    fingerprints={}
     for track in existing["tracks"]:
         relative=track["path"].lstrip("/").replace(":","/")
         path=(device/relative).resolve()
@@ -50,7 +51,8 @@ def stage(device, books, output):
             skipped.append(src.name)
             continue
         known.add(fingerprint)
-        info=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_format","-show_streams","-show_chapters","-of","json",str(src)],text=True))
+        fingerprints[src]=fingerprint
+        info=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_format","-show_streams","-show_chapters","-of","json",str(src)],text=True,timeout=60,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)))
         if not any(s.get("codec_name")=="aac" and s.get("codec_type")=="audio" for s in info["streams"]):
             raise ValueError("AAC audio required")
         if not info.get("chapters"):
@@ -85,7 +87,7 @@ def stage(device, books, output):
         dst=output/"candidate"/relative
         dst.parent.mkdir(parents=True,exist_ok=True)
         shutil.copy2(src,dst)
-        if digest(src)!=digest(dst):
+        if digest(src)!=fingerprints[src] or digest(dst)!=fingerprints[src]:
             raise IOError("Media copy verification failed")
         media.append(dict(path=relative,sha256=digest(dst)))
     announcements=[]
