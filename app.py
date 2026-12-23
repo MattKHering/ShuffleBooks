@@ -1,4 +1,4 @@
-"""ShuffleBooks desktop prototype. No device writes."""
+"""ShuffleBooks desktop prototype with explicit experimental device writes."""
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from pathlib import Path
@@ -12,6 +12,9 @@ from deployment import deploy
 from recovery import recover
 from audio_conversion import convert
 import re
+import json
+import os
+import tempfile
 from tkinter import simpledialog
 
 class App(tk.Tk):
@@ -20,7 +23,16 @@ class App(tk.Tk):
         self.title("ShuffleBooks — Preview")
         self.geometry("780x560")
         self.minsize(600,440)
+        self.library_path=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'ShuffleBooks'/'library.json'
         self.books=[]
+        self.library_error=None
+        try:
+            if self.library_path.exists():
+                data=json.loads(self.library_path.read_text(encoding='utf-8'))
+                if data.get('version')!=1 or not isinstance(data.get('books'),list): raise ValueError('Unknown library format')
+                self.books=list(dict.fromkeys(Path(p) for p in data['books'] if isinstance(p,str) and Path(p).is_absolute()))
+        except Exception as e:
+            self.library_error=str(e)
         self.events=queue.Queue()
         self.busy=False
         self.protocol("WM_DELETE_WINDOW",self.close)
@@ -63,6 +75,9 @@ class App(tk.Tk):
         self.test_button.grid(sticky="e",pady=6)
         self.after(100,self.poll)
         self.refresh()
+        self.render()
+        if self.library_error:
+            messagebox.showwarning('Library','Could not load library. Original file will not be overwritten: '+self.library_error)
 
     def refresh(self):
         try:
@@ -83,12 +98,29 @@ class App(tk.Tk):
         except OSError as e:
             self.space.set(str(e))
 
+    def save_library(self):
+        if self.library_error: return
+        tmp=None
+        try:
+            self.library_path.parent.mkdir(parents=True,exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode='w',encoding='utf-8',dir=self.library_path.parent,delete=False) as f:
+                tmp=Path(f.name)
+                json.dump({'version':1,'books':[str(p.resolve()) for p in self.books]},f,indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp,self.library_path)
+        except OSError as e:
+            messagebox.showerror('Library','Could not save library: '+str(e))
+        finally:
+            if tmp and tmp.exists(): tmp.unlink(missing_ok=True)
+
     def add(self):
         for name in filedialog.askopenfilenames(filetypes=[("AAC audiobooks","*.m4b *.m4a")]):
-            path=Path(name)
+            path=Path(name).resolve()
             if path not in self.books:
                 self.books.append(path)
         self.render()
+        self.save_library()
 
     def import_folder(self):
         if self.busy: return
@@ -129,12 +161,13 @@ class App(tk.Tk):
         selected={int(i) for i in self.library.selection()}
         self.books=[p for i,p in enumerate(self.books) if i not in selected]
         self.render()
+        self.save_library()
 
     def render(self):
         self.library.delete(*self.library.get_children())
         for i,p in enumerate(self.books):
             try: size=f"{p.stat().st_size/1024**2:.1f} MB"
-            except OSError: size="Unavailable"
+            except OSError: size="Missing file"
             self.library.insert("","end",iid=str(i),text=p.stem,values=(size,))
 
     def preview(self):
@@ -145,7 +178,10 @@ class App(tk.Tk):
         if not folder: return
         output=Path(folder)/("ShuffleBooks-"+uuid.uuid4().hex[:12])
         device=self.device.get()
-        books=list(self.books)
+        books=[self.books[int(i)] for i in self.library.selection()] or list(self.books)
+        if any(not p.is_file() for p in books):
+            messagebox.showerror('Library','Some selected books are missing. Remove or reimport them before staging.')
+            return
         self.busy=True
         self.controls(False)
         self.status.set("Preparing local preview…")
@@ -193,6 +229,7 @@ class App(tk.Tk):
             if ok and isinstance(msg,Path):
                 if msg not in self.books: self.books.append(msg)
                 self.render()
+                self.save_library()
                 msg=f"Converted and added {msg.name}"
             self.status.set(msg)
             if not ok: messagebox.showerror("Operation failed",msg)
