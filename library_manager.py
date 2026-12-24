@@ -18,10 +18,16 @@ def media_path(root,track,*,allow_missing=False):
     if not allow_missing and not path.is_file():raise FileNotFoundError(path)
     return path
 
-def title_for(path):
+class InventoryRows(list):
+    def __init__(self):
+        super().__init__()
+        self.albums={}
+
+def title_for(path,rows=None,index=None):
     try:
         from tinytag import TinyTag
         tag=TinyTag.get(str(path),duration=False)
+        if rows is not None and tag.album:rows.albums[index]=tag.album.strip()
         if tag.title:return " - ".join(x for x in (tag.title,tag.artist) if x)
     except Exception:
         pass
@@ -45,7 +51,7 @@ def scan(root,progress=None,*,browse=False):
         data={"tracks":[],"playlists":[]}
         paths=[]
     books={i for p in data["playlists"] if p["type"]==4 for i in p["tracks"]}
-    rows=[]
+    rows=InventoryRows()
     known=set(paths)
     pending=[root]
     other=[]
@@ -74,7 +80,7 @@ def scan(root,progress=None,*,browse=False):
         kind="Audiobook" if i in books or path.suffix.lower() in (".m4b",".aa",".aax") else "Song"
         try:
             size=path.stat().st_size
-            title=title_for(path)
+            title=title_for(path,rows,i)
         except FileNotFoundError:
             kind="Missing book" if kind=="Audiobook" else "Missing song"
             title=path.name

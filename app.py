@@ -670,6 +670,11 @@ class App(Root):
                 from snapshot_restore import record_additions
                 record_additions(saved,result)
                 deploy(device,output,experimental=True,progress=work)
+                from book_groups import remember_titles
+                try:
+                    remember_titles(self.library_path.parent,result["books"])
+                except OSError:
+                    logging.getLogger("shufflebooks").warning("Could not save local display titles")
                 self.events.put((True,f"Sync finished: {len(result['books'])} added, {len(result.get('skipped',[]))} skipped. Backup: {saved}. Playback compatibility unverified."))
             except Exception as e:
                 logging.getLogger("shufflebooks").error("Operation failed: %s",type(e).__name__)

@@ -3,6 +3,7 @@ import tkinter as tk
 import threading
 from pathlib import Path
 from confirmation import red_button
+from book_groups import group_books,mark
 from library_manager import scan,execute,deletion_plan
 
 class LibraryTab(ttk.Frame):
@@ -10,6 +11,8 @@ class LibraryTab(ttk.Frame):
         super().__init__(tabs,padding=12)
         self.app=app
         self.snapshot=None
+        self.groups={}
+        self.targets={}
         self.chosen=set()
         self.buttons=[]
         self.columnconfigure(0,weight=1)
@@ -29,18 +32,20 @@ class LibraryTab(ttk.Frame):
         self.query=tk.StringVar()
         ttk.Entry(bar,textvariable=self.query,width=16).pack(side="left",fill="x",expand=True,padx=4)
         self.query.trace_add("write",lambda *_:self.render())
-        ttk.Label(self,text="Missing = database entry only. Unindexed = file only. Select all songs includes missing songs, but skips unindexed files. Bulk actions include hidden results.",wraplength=710).grid(row=1,column=0,sticky="w",pady=6)
-        self.tree=ttk.Treeview(self,columns=("pick","kind","title","size"),show="headings",selectmode="none",height=8)
-        for key,label,width in (("pick","Delete",60),("kind","Type",116),("title","Title / artist or filename",360),("size","MB",80)):
+        ttk.Label(self,text="Use the arrow to see chapters. Check a book to remove all its chapters, or check individual chapters. Bulk actions include hidden results.",wraplength=710).grid(row=1,column=0,sticky="w",pady=6)
+        self.tree=ttk.Treeview(self,columns=("pick","kind","size"),show="tree headings",selectmode="none",height=8)
+        for key,label,width in (("#0","Title / artist or filename",325),("pick","Delete",78),("kind","Type",128),("size","MB",80)):
             self.tree.heading(key,text=label)
-            self.tree.column(key,width=width,stretch=key=="title",anchor="e" if key=="size" else "w")
+            self.tree.column(key,width=width,stretch=key=="#0",anchor="e" if key=="size" else "center" if key=="pick" else "w")
+        self.tree.tag_configure("book",foreground="#174a88",font=("Segoe UI",10,"bold"))
+        self.tree.tag_configure("partial",background="#fff3d8",foreground="#684000")
         self.tree.tag_configure("locked",foreground="#707070")
         self.tree.tag_configure("checked",background="#ffe4df",foreground="#832317")
         self.tree.grid(row=2,column=0,sticky="nsew")
         scroll=ttk.Scrollbar(self,command=self.tree.yview)
         scroll.grid(row=2,column=1,sticky="ns")
         self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.bind("<ButtonRelease-1>",self.click)
+        self.tree.bind("<Button-1>",self.click)
         self.tree.bind("<space>",lambda e:self.toggle(self.tree.focus()))
         self.path=ttk.Label(self,text="Select a Shuffle to view its files.",wraplength=710)
         self.path.grid(row=3,column=0,sticky="w",pady=5)
@@ -53,6 +58,8 @@ class LibraryTab(ttk.Frame):
 
     def invalidate(self,*_):
         self.snapshot=None
+        self.groups={}
+        self.targets={}
         self.chosen.clear()
         self.path.configure(text="Select a Shuffle or click Refresh.")
         self.render()
@@ -89,6 +96,9 @@ class LibraryTab(ttk.Frame):
 
     def received(self,snapshot):
         self.snapshot=snapshot
+        self.chosen.clear()
+        self.groups=group_books(snapshot,self.app.library_path.parent)
+        self.tree.delete(*self.tree.get_children())
         rows=snapshot[3]
         self.path.configure(text=(f"Read only • {snapshot[2]}" if snapshot[1] is None else
             f"{sum(r[0]=='Song' for r in rows)} songs • {sum(r[0]=='Audiobook' for r in rows)} audiobook tracks • "
@@ -105,35 +115,80 @@ class LibraryTab(ttk.Frame):
         self.render()
 
     def summary(self):
-        rows=self.snapshot[3] if self.snapshot else []
-        self.count.configure(text=f"{len(self.tree.get_children())} of {len(rows)} items shown   •   {len(self.chosen)} selected for deletion")
+        whole=sum(all(i in self.chosen for i in members) for _,members in self.groups.values())
+        note=f" • {whole} complete books" if whole else ""
+        self.count.configure(text=f"{len(self.tree.get_children())} rows • {len(self.chosen)} items selected{note}")
         self.review.configure(state="normal" if self.chosen and not self.app.busy else "disabled")
 
+    def update_mark(self,key):
+        members=self.targets[key]
+        flag=mark(members,self.chosen)
+        tag={"[X]":"checked","[-]":"partial"}.get(flag,"book" if key in self.groups else "plain")
+        self.tree.set(key,"pick",flag)
+        self.tree.item(key,tags=(tag,))
+
     def render(self):
+        expanded={k for k in self.tree.get_children() if self.tree.item(k,"open")}
         self.tree.delete(*self.tree.get_children())
-        if self.snapshot:
-            q=self.query.get().casefold()
-            for i,(kind,title,size,path) in enumerate(self.snapshot[3]):
-                if q not in f"{kind} {title} {path}".casefold(): continue
-                locked=kind in ("Protected","Read only")
-                flag="—" if locked else "[X]" if i in self.chosen else "[ ]"
-                self.tree.insert("","end",iid=str(i),values=(flag,kind,title,"—" if size<0 else f"{size/1048576:.2f}"),
-                                 tags=("locked" if locked else "checked" if i in self.chosen else "plain",))
+        self.targets={}
+        if not self.snapshot:
+            self.summary()
+            return
+        rows=self.snapshot[3]
+        q=self.query.get().strip().casefold()
+        def matches(i):
+            kind,title,_,path=rows[i]
+            return q in f"{kind} {title} {path}".casefold()
+        def add(i,parent="",position=0):
+            kind,title,size,path=rows[i]
+            key=f"{parent}:{i}" if parent else str(i)
+            if parent:
+                title=f"{position:02}   {title}"
+                kind="Missing" if size<0 else "Chapter"
+            self.tree.insert(parent,"end",iid=key,text=title,values=("—",kind,"—" if size<0 else f"{size/1048576:.2f}"),tags=("locked",))
+            if kind not in ("Protected","Read only"):
+                self.targets[key]=(i,)
+                self.update_mark(key)
+        grouped=set()
+        for key,(name,members) in self.groups.items():
+            grouped.update(members)
+            if q not in (name+" audiobook").casefold() and not any(matches(i) for i in members):continue
+            size=sum(max(0,rows[i][2]) for i in members)
+            self.tree.insert("","end",iid=key,text=name,open=key in expanded,
+                values=("",f"{len(members)} chapters",f"{size/1048576:.2f}"))
+            self.targets[key]=members
+            self.update_mark(key)
+            for pos,i in enumerate(members,1):add(i,key,pos)
+        for i in range(len(rows)):
+            if i not in grouped and matches(i):add(i)
         self.summary()
 
     def click(self,event):
-        self.toggle(self.tree.identify_row(event.y))
+        key=self.tree.identify_row(event.y)
+        if not key:return
+        if self.app.busy:return "break"
+        if "indicator" in self.tree.identify_element(event.x,event.y):
+            if key in self.groups:
+                self.tree.focus(key)
+                self.tree.item(key,open=not self.tree.item(key,"open"))
+            return "break"
+        self.toggle(key)
+        return "break"
 
     def toggle(self,key):
-        if not key or self.app.busy or not self.snapshot:return
+        if not key or self.app.busy or not self.snapshot or not self.tree.exists(key):return
         self.tree.focus(key)
-        i=int(key)
-        row=self.snapshot[3][i]
-        self.path.configure(text=row[3])
-        if row[0] in ("Protected","Read only"):return
-        self.chosen.symmetric_difference_update({i})
-        self.tree.set(key,"pick","[X]" if i in self.chosen else "[ ]")
-        self.tree.item(key,tags=("checked" if i in self.chosen else "plain",))
+        if key in self.groups:
+            name,members=self.groups[key]
+            self.path.configure(text=f"{name} • {len(members)} chapters")
+        else:
+            self.path.configure(text=self.snapshot[3][int(key.split(":")[-1])][3])
+        if key not in self.targets:return
+        indices=set(self.targets[key])
+        if indices<=self.chosen:self.chosen.difference_update(indices)
+        else:self.chosen.update(indices)
+        for row,items in self.targets.items():
+            if not indices.isdisjoint(items):self.update_mark(row)
         self.summary()
 
     def confirm(self):
@@ -166,6 +221,12 @@ class LibraryTab(ttk.Frame):
         scroll.pack(side="right",fill="y")
         box.configure(yscrollcommand=scroll.set)
         box.pack(side="left",fill="both",expand=True)
+        for name,members in self.groups.values():
+            hits=sum(i in selected for i in members)
+            if hits:
+                scope="Whole book" if hits==len(members) else "Partial book"
+                box.insert("end",f"{scope} • {name} ({hits}/{len(members)} chapters)\n")
+        box.insert("end","\n")
         for i in sorted(selected): box.insert("end",f"{rows[i][1]}   [{rows[i][0]}]\n{rows[i][3]}\n\n")
         box.configure(state="disabled")
         action="wipe" if not result["retained"] else "deletion"

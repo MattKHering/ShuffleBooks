@@ -47,6 +47,24 @@ def check(samples,ui=None):
             grouped_result=stage(device,grouped,root/"grouped",local=True)
             if len(grouped_result["books"])!=1 or len(grouped_result["tracks"])!=3:
                 raise ValueError("Chapter grouping failed")
+            deploy(device,root/"grouped",experimental=True)
+            snap=scan(device)
+            ui.received(snap)
+            key=next(iter(ui.groups))
+            children=ui.tree.get_children(key)
+            if ui.tree.item(key,"open") or len(children)!=3:
+                raise ValueError("Manage book was not collapsed")
+            ui.tree.item(key,open=True)
+            ui.toggle(children[0])
+            if ui.tree.set(key,"pick")!="[-]" or ui.chosen!={2}:
+                raise ValueError("Partial book selection failed")
+            ui.toggle(key)
+            if ui.chosen!={2,3,4} or ui.tree.set(key,"pick")!="[X]":
+                raise ValueError("Whole book selection failed")
+            execute(snap,ui.chosen,root,confirmed=True)
+            if len(parse((db/"iTunesSD").read_bytes())["tracks"])!=2:
+                raise ValueError("Whole book removal failed")
+            ui.invalidate()
             app.remove_rows({0})
             if app.books or len(list(folder.iterdir()))!=3:raise ValueError("Queue removal failed")
             picker=filedialog.askopenfilenames

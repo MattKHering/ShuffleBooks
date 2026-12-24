@@ -46,6 +46,11 @@ title-file routing was tested with placeholder files. Spoken output and
 firmware behavior require a physical device test.
 
 WIPE / MANAGE
+Multi-file books start collapsed. Click the arrow to show or hide chapters.
+Check the title to select every chapter, or expand it and check individual
+chapters. A dash means partial selection. Review deletion lists the affected
+books and files. New folder titles are remembered locally on this PC.
+Older books use shared album tags or the first chapter as a label.
 Opening the tab reads the selected drive automatically. Use Refresh to rescan. Check rows individually or search by
 title, artist, filename, type or path. A dash marks a protected file.
 Missing song or Missing book means an index entry has no file. Removing it
