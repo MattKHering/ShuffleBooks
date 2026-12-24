@@ -57,7 +57,11 @@ includes unindexed audio and audiobooks and clears the indexed library, includin
 Both bulk actions cover hidden results. Review deletion lists all choices.
 Check that your books are correctly identified, especially older MP3 files.
 Type DELETE for a partial removal or WIPE for the whole library. Click Back
-up and delete and choose a PC folder. After completion reload the inventory.
+up and delete and choose a PC folder. To skip this backup, check Skip backup
+for this deletion before typing the confirmation. This option resets every
+time. Deleted files and bookmarks may be lost permanently. Both modes update
+the library and playback statistics. Uploads still back up automatically.
+After completion reload the inventory.
 The operation updates iTunesSD and iTunesStats. It does not format the drive.
 Unchecked files, settings, system files and unrelated data are preserved.
 Windows recycle and volume metadata directories are omitted from the listing.

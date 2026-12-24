@@ -151,7 +151,8 @@ class LibraryTab(ttk.Frame):
             return
         win=tk.Toplevel(self)
         win.title("Review deletion")
-        win.geometry("650x420")
+        win.geometry("710x510")
+        win.minsize(650,480)
         win.transient(a)
         win.grab_set()
         missing=sum(rows[i][0].startswith("Missing") for i in selected)
@@ -167,25 +168,34 @@ class LibraryTab(ttk.Frame):
         for i in sorted(selected): box.insert("end",f"{rows[i][1]}   [{rows[i][0]}]\n{rows[i][3]}\n\n")
         box.configure(state="disabled")
         phrase="WIPE" if not result["retained"] else "DELETE"
-        ttk.Label(win,text=f"Back up before deleting. Type {phrase} to continue.",padding=8).pack()
-        entry=ttk.Entry(win)
+        skip=tk.BooleanVar(win,value=False)
+        typed=tk.StringVar(win)
+        ttk.Checkbutton(win,text="Skip backup for this deletion",variable=skip).pack(pady=(10,2))
+        warning=ttk.Label(win,wraplength=600,justify="center")
+        warning.pack(pady=4)
+        ttk.Label(win,text=f"Type {phrase} to confirm.").pack()
+        entry=ttk.Entry(win,textvariable=typed)
         entry.pack()
         def proceed():
             if entry.get()!=phrase or a.busy:return
-            folder=filedialog.askdirectory(parent=win,title="Choose a backup destination on your PC")
-            if not folder:return
-            if Path(folder).resolve().is_relative_to(root):
-                messagebox.showerror("Backup","Choose a folder outside the iPod.",parent=win)
-                return
+            no_backup=skip.get()
+            folder=None
+            if not no_backup:
+                folder=filedialog.askdirectory(parent=win,title="Choose a backup destination on your PC")
+                if not folder:return
+                if Path(folder).resolve().is_relative_to(root):
+                    messagebox.showerror("Backup","Choose a folder outside the iPod.",parent=win)
+                    return
             win.destroy()
             a.busy=True
             a.controls(False)
             self.invalidate()
-            a.status.set("Verifying backup. Keep the Shuffle connected.")
+            a.status.set("Deleting without backup. Keep the Shuffle connected." if no_backup else "Verifying backup. Keep the Shuffle connected.")
             def worker():
                 try:
-                    outcome=execute(snap,selected,folder,confirmed=True,progress=lambda m,p:a.progress_events.put((m,p)))
-                    a.events.put((True,f"Removed {len(selected)} items. {result['retained']} remain. Backup: {outcome['backup']}"))
+                    outcome=execute(snap,selected,folder,confirmed=True,progress=a.report_progress,skip_backup=no_backup)
+                    note="No backup created." if no_backup else f"Backup: {outcome['backup']}"
+                    a.events.put((True,f"Removed {len(selected)} items. {result['retained']} remain. {note}"))
                 except Exception as exc: a.events.put((False,str(exc)))
             threading.Thread(target=worker,daemon=True).start()
         actions=ttk.Frame(win,padding=10)
@@ -193,4 +203,14 @@ class LibraryTab(ttk.Frame):
         ttk.Button(actions,text="Cancel",command=win.destroy).pack(side="left",padx=6)
         go=ttk.Button(actions,text="Back up and delete",command=proceed,state="disabled")
         go.pack(side="left")
-        entry.bind("<KeyRelease>",lambda e:go.configure(state="normal" if entry.get()==phrase else "disabled"))
+        def mode_changed(*_):
+            typed.set("")
+            if skip.get():
+                warning.configure(text="No recovery copy will be created. Deleted files and bookmarks may be lost permanently.",foreground="#a12622")
+                go.configure(text="Delete without backup")
+            else:
+                warning.configure(text="A full backup will be verified before anything is removed.",foreground="#172338")
+                go.configure(text="Back up and delete")
+        typed.trace_add("write",lambda *_:go.configure(state="normal" if typed.get()==phrase else "disabled"))
+        skip.trace_add("write",mode_changed)
+        mode_changed()

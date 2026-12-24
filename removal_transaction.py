@@ -18,7 +18,7 @@ def remove(device,playlist_ids,backup_destination,*,confirmed=False,expected_dat
     candidate,newstats,plan,summary=remove_books(old,oldstats,playlist_ids)
     return commit_removal(root,backup_destination,old,oldstats,candidate,newstats,plan,summary)
 
-def commit_removal(root,backup_destination,old,oldstats,candidate,newstats,plan,summary,progress=None):
+def commit_removal(root,backup_destination,old,oldstats,candidate,newstats,plan,summary,progress=None,*,skip_backup=False):
     db=root/"iPod_Control/iTunes"
     sd,stats=db/"iTunesSD",db/"iTunesStats"
     if sd.read_bytes()!=old or stats.read_bytes()!=oldstats:
@@ -29,25 +29,33 @@ def commit_removal(root,backup_destination,old,oldstats,candidate,newstats,plan,
         media=(root/name.lstrip("/").replace(":","/")).resolve(strict=True)
         if not media.is_relative_to(root/"iPod_Control/Music"):raise ValueError("Unsafe media path")
         size+=media.stat().st_size
-    work.total=4*measure(root)+4*size
-    saved=backup(root,backup_destination,progress=work)
-    work.phase("Checking selected files against the backup")
+    if skip_backup is True:
+        work.total=2*size
+        saved=None
+        work.phase("Checking selected files before deletion")
+    else:
+        work.total=4*measure(root)+4*size
+        saved=backup(root,backup_destination,progress=work)
+        work.phase("Checking selected files against the backup")
     if sd.read_bytes()!=old or stats.read_bytes()!=oldstats:
         raise RuntimeError("Database changed during backup")
     files=[]
+    hashes={}
     for name in plan["unreferenced_media"]:
         p=(root/name.lstrip("/").replace(":","/")).resolve(strict=True)
         if not p.is_relative_to(root/"iPod_Control/Music") or not p.is_file():
             raise ValueError("Unsafe media path")
-        copy=saved/"device"/p.relative_to(root)
-        if digest(p,work)!=digest(copy,work):
+        copy=saved/"device"/p.relative_to(root) if saved else None
+        hashes[p]=digest(p,work)
+        if copy and hashes[p]!=digest(copy,work):
             raise ValueError("Media differs from verified backup")
         files.append((p,copy))
-    journal=saved/"removal-journal.json"
-    with journal.open("x",encoding="utf-8") as f:
-        json.dump({"state":"pending","device":str(root),"files":[str(p.relative_to(root)) for p,_ in files]},f)
-        f.flush()
-        os.fsync(f.fileno())
+    if saved:
+        journal=saved/"removal-journal.json"
+        with journal.open("x",encoding="utf-8") as f:
+            json.dump({"state":"pending","device":str(root),"files":[str(p.relative_to(root)) for p,_ in files]},f)
+            f.flush()
+            os.fsync(f.fileno())
     def replace(path,data):
         tmp=path.with_name(path.name+".shufflebooks-remove.tmp")
         with tmp.open("xb") as f:
@@ -69,13 +77,17 @@ def commit_removal(root,backup_destination,old,oldstats,candidate,newstats,plan,
                 raise IOError("Database verification failed")
         for p,copy in files:
             work.phase(f"Checking and removing file {len(deleted)+1} of {len(files)}")
-            if digest(p,work)!=digest(copy,work):
+            if p.resolve(strict=True)!=p or digest(p,work)!=hashes[p] or (copy and digest(copy,work)!=hashes[p]):
                 raise IOError("Media changed before deletion")
             p.unlink()
             deleted.append((p,copy))
         if sd.read_bytes()!=candidate or stats.read_bytes()!=newstats or any(p.exists() for p,_ in files):
             raise IOError("Final library verification failed")
     except Exception as exc:
+        # After the first permanent unlink, restoring old indices would
+        # point at missing files. Keep the verified new database instead.
+        if not saved and deleted:
+            raise RuntimeError(f"Deletion interrupted after {len(deleted)} of {len(files)} files. No backup was made. The updated library was retained. Refresh to review unindexed files. {exc}") from exc
         errors=[]
         for p,copy in reversed(deleted):
             try:
@@ -84,8 +96,11 @@ def commit_removal(root,backup_destination,old,oldstats,candidate,newstats,plan,
         for p,data in reversed(changed):
             try: replace(p,data)
             except Exception as e: errors.append(str(e))
+        if not saved:
+            state="Rollback errors: "+str(errors) if errors else "Original library retained."
+            raise RuntimeError(f"Deletion failed before any files were removed. {state} {exc}") from exc
         (saved/"removal-result.txt").write_text("rollback incomplete: "+"; ".join(errors) if errors else "rolled back",encoding="utf-8")
         raise RuntimeError(f"Removal failed; backup: {saved}; rollback errors: {errors}") from exc
-    (saved/"removal-result.txt").write_text("committed",encoding="utf-8")
+    if saved:(saved/"removal-result.txt").write_text("committed",encoding="utf-8")
     work.finish("Removal verified")
-    return {"backup":str(saved),"progress":summary,"removed_files":len(deleted)}
+    return {"backup":str(saved) if saved else None,"progress":summary,"removed_files":len(deleted)}

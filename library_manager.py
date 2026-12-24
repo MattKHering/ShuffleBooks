@@ -187,7 +187,7 @@ def deletion_plan(snapshot,selected):
         return rewrite(old,stats,indexed)
     return old,stats,dict(retained=len(tracks),added=0,removed=0)
 
-def execute(snapshot,selected,destination,*,confirmed=False,progress=None):
+def execute(snapshot,selected,destination,*,confirmed=False,progress=None,skip_backup=False):
     if not confirmed: raise ValueError("Confirmation required")
     from removal_transaction import commit_removal
     root,old,stats,rows=snapshot
@@ -205,4 +205,4 @@ def execute(snapshot,selected,destination,*,confirmed=False,progress=None):
         if size>=0:remove.add(path)
     remove-={p for i,p in enumerate(paths) if i not in selected}
     plan={"unreferenced_media":[p.relative_to(root).as_posix() for p in sorted(remove)]}
-    return commit_removal(root,destination,old,stats,candidate,newstats,plan,summary,progress)
+    return commit_removal(root,destination,old,stats,candidate,newstats,plan,summary,progress,skip_backup=skip_backup)

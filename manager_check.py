@@ -112,6 +112,8 @@ def check(samples,ui=None):
                 stage(device,samples,root/"refill",local=True)
                 deploy(device,root/"refill",experimental=True)
                 if len(parse(scan(device)[1])["tracks"])!=3:raise ValueError("Refill failed")
-                execute(scan(device),{0,1,2},root,confirmed=True)
+                result=execute(scan(device),{0,1,2},None,confirmed=True,skip_backup=True)
+                if result["backup"] is not None or parse(scan(device)[1])["tracks"]:
+                    raise ValueError("No-backup deletion failed")
             restore(device,out["backup"],root,confirmed=True)
             if inventory(device)!=before:raise ValueError("Restore failed")
