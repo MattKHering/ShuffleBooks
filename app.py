@@ -64,6 +64,7 @@ class App(Root):
         except Exception as e:
             self.library_error=str(e)
         self.events=queue.Queue()
+        self.progress_events=queue.Queue()
         self.busy=False
         self.protocol("WM_DELETE_WINDOW",self.close)
         self.columnconfigure(0,weight=1)
@@ -97,7 +98,8 @@ class App(Root):
         tabs.add(upload_tab,text="Upload")
         tabs.add(recovery_tab,text="Recovery")
         ttk.Label(backup_tab,text="Create a verified copy of the original device before making changes.",wraplength=600).pack(anchor="w",pady=12)
-        ttk.Button(backup_tab,text="Create full backup",command=self.create_backup).pack(anchor="w")
+        self.backup_button=ttk.Button(backup_tab,text="Create full backup",command=self.create_backup)
+        self.backup_button.pack(anchor="w")
         ttk.Label(recovery_tab,text="Recover an interrupted experimental deployment. Full original snapshot restoration is not yet enabled.",wraplength=600).pack(anchor="w",pady=12)
         ttk.Button(recovery_tab,text="Advanced deployment / recovery",command=self.hardware).pack(anchor="w")
         upload_tab.columnconfigure(0,weight=1)
@@ -130,6 +132,9 @@ class App(Root):
         self.test_button=ttk.Button(upload_tab,text="Advanced deployment / recovery",command=self.hardware)
         self.test_button.grid(sticky="e",pady=6)
         ttk.Label(frame,textvariable=self.status,wraplength=650).grid(sticky="w",pady=12)
+        self.progress=ttk.Progressbar(frame,mode="indeterminate")
+        self.progress.grid(sticky="ew",pady=(0,6))
+        self.progress.grid_remove()
         self.after(100,self.poll)
         self.refresh()
         self.render()
@@ -148,7 +153,7 @@ class App(Root):
         self.status.set("Creating verified backup. Do not disconnect.")
         def work():
             try:
-                saved=backup(root,folder)
+                saved=backup(root,folder,progress=lambda message,percent:self.progress_events.put((message,percent)))
                 self.events.put((True,f"Verified backup saved: {saved}"))
             except Exception as e:
                 self.events.put((False,str(e)))
@@ -453,11 +458,30 @@ class App(Root):
         threading.Thread(target=work,daemon=True).start()
 
     def controls(self,enabled):
-        for button in (self.refresh_button,self.installed_button,self.eject_button,self.add_button,self.folder_button,self.remove_button,self.preview_button,self.sync_button,self.test_button):
+        for button in (self.refresh_button,self.installed_button,self.eject_button,self.add_button,self.folder_button,self.remove_button,self.preview_button,self.sync_button,self.test_button,self.backup_button):
             button.configure(state="normal" if enabled else "disabled")
         self.device.configure(state="readonly" if enabled else "disabled")
+        self.progress.stop()
+        if enabled:
+            self.progress.grid_remove()
+        else:
+            self.progress.configure(mode="indeterminate",value=0)
+            self.progress.grid()
+            self.progress.start(12)
 
     def poll(self):
+        try:
+            while True:
+                message,percent=self.progress_events.get_nowait()
+                if self.busy:
+                    self.status.set(message)
+                    self.progress.stop()
+                    if percent is None:
+                        self.progress.configure(mode="indeterminate")
+                        self.progress.start(12)
+                    else:
+                        self.progress.configure(mode="determinate",value=percent)
+        except queue.Empty: pass
         try:
             ok,msg=self.events.get_nowait()
             self.busy=False
