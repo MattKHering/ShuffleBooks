@@ -20,7 +20,9 @@ def inventory(root):
             raise ValueError(f"Unsupported entry: {p}")
     return result
 
-def backup(device,destination):
+def backup(device,destination,progress=None):
+    notify=progress or (lambda message,percent: None)
+    notify('Scanning and hashing device files',None)
     device=Path(device).resolve(strict=True)
     destination=Path(destination).resolve(strict=True)
     if destination.is_relative_to(device):
@@ -34,7 +36,16 @@ def backup(device,destination):
     root=destination/("ShuffleBooks-backup-"+uuid.uuid4().hex)
     root.mkdir()
     payload=root/"device"
-    shutil.copytree(device,payload)
+    copied=0
+    def copy_file(src,dst):
+        nonlocal copied
+        result=shutil.copy2(src,dst)
+        copied+=Path(src).stat().st_size
+        notify(f"Copying backup: {copied/1048576:.1f} / {required/1048576:.1f} MB",100*copied/max(required,1))
+        return result
+    notify("Copying device files",0)
+    shutil.copytree(device,payload,copy_function=copy_file)
+    notify("Verifying backup and original device hashes",None)
     if inventory(payload)!=original or inventory(device)!=original:
         raise ValueError(f"Backup verification failed; incomplete copy at {root}")
     with (root/"verified.json").open("x",encoding="utf-8") as f:
