@@ -17,12 +17,15 @@ def append_books(original, books):
     parsed = parse(original)
     th, ph = u32(original,36), u32(original,40)
     tc, pc = len(parsed["tracks"]), len(parsed["playlists"])
-    if u32(original,8)!=64 or th!=64 or u32(original,th+4)!=20+4*tc or u32(original,ph+4)!=20+4*pc:
+    pt=u32(original,ph+4)-4*pc
+    if pt not in (20,68):
+        raise DatabaseError("Unsupported playlist header")
+    if u32(original,8)!=64 or th!=64 or u32(original,th+4)!=20+4*tc or u32(original,ph+4)!=pt+4*pc:
         raise DatabaseError("Unsupported header layout")
     tracks = [bytearray(original[t["offset"]:t["offset"]+u32(original,t["offset"]+4)]) for t in parsed["tracks"]]
     playlists=[]
     for i in range(pc):
-        pos=u32(original,ph+20+4*i)
+        pos=u32(original,ph+pt+4*i)
         playlists.append(bytearray(original[pos:pos+u32(original,pos+4)]))
     # Refuse layouts with unknown padding or trailing bytes rather than discard them.
     def contiguous(records, start, end, offsets):
@@ -33,7 +36,7 @@ def append_books(original, books):
         if start!=end:
             raise DatabaseError("Unsupported trailing bytes")
     contiguous(tracks,th+20+4*tc,ph,[t["offset"] for t in parsed["tracks"]])
-    contiguous(playlists,ph+20+4*pc,len(original),[u32(original,ph+20+4*i) for i in range(pc)])
+    contiguous(playlists,ph+pt+4*pc,len(original),[u32(original,ph+pt+4*i) for i in range(pc)])
     if any(p["type"] not in (1,2,4) for p in parsed["playlists"]):
         raise DatabaseError("Unsupported playlist types")
     ids={int(t["dbid"],16) for t in parsed["tracks"]}|{int(p["dbid"],16) for p in parsed["playlists"]}
@@ -75,9 +78,10 @@ def append_books(original, books):
         playlists.append(p)
     def section(header, records, start):
         h=bytearray(header)
-        put(h,4,20+4*len(records))
+        base=len(h)
+        put(h,4,base+4*len(records))
         put(h,8,len(records))
-        offset=start+20+4*len(records)
+        offset=start+base+4*len(records)
         for record in records:
             h.extend(struct.pack("<I",offset))
             offset+=len(record)
@@ -88,10 +92,13 @@ def append_books(original, books):
     ts=section(original[th:th+20],tracks,64)
     newph=64+len(ts)
     put(head,40,newph)
-    phead=bytearray(original[ph:ph+20])
+    phead=bytearray(original[ph:ph+pt])
     # Count non-audiobook playlists; documented sentinel when none.
     nonbooks=sum(u32(p,24)!=4 for p in playlists)
-    struct.pack_into("<H",phead,16,nonbooks or 0xffff)
+    if pt==20:
+        struct.pack_into("<H",phead,16,nonbooks or 0xffff)
+    elif any(p["type"]==4 for p in parsed["playlists"]) or books:
+        raise DatabaseError("Extended playlist counters not yet validated for audiobook writes")
     ps=section(phead,playlists,newph)
     candidate=bytes(head+ts+ps)
     check=parse(candidate)
