@@ -16,7 +16,7 @@ def empty_library(original,stats):
         raise DatabaseError("Unsupported header layout")
     if pc!=1 or db["playlists"][0]["type"]!=1:
         raise DatabaseError("Expected a single original master playlist")
-    if db["playlists"][0]["tracks"]!=list(range(tc)) or u(32)!=tc:
+    if sorted(db["playlists"][0]["tracks"])!=list(range(tc)) or u(32)!=tc:
         raise DatabaseError("Unexpected master playlist membership")
     pos=u(ph+pt)
     if pos!=ph+pt+4 or u(pos+4)!=44+4*tc or pos+u(pos+4)!=len(original):
