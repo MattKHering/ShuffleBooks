@@ -13,6 +13,7 @@ from deployment import deploy
 from recovery import recover
 from audio_conversion import convert
 from full_backup import backup
+from snapshot_restore import verify as verify_snapshot, restore as restore_snapshot
 from removal_plan import plan as plan_removal
 from removal_transaction import remove as remove_device_books
 from database import parse
@@ -123,7 +124,9 @@ class App(Root):
         self.backup_button=ttk.Button(backup_tab,text="Create full backup",command=self.create_backup,style="Primary.TButton")
         self.backup_button.pack(anchor="w")
         ttk.Label(recovery_tab,text="Recover your device",style="Section.TLabel").pack(anchor="w",pady=(8,4))
-        ttk.Label(recovery_tab,text="Full original backup restoration is not available in this build. Keep your verified backup in a safe location.",wraplength=650,style="Muted.TLabel").pack(anchor="w",pady=(0,20))
+        ttk.Label(recovery_tab,text="Select your original ShuffleBooks backup folder. Restoration verifies the backup and saves the current device state before replacing iPod files.",wraplength=650,style="Muted.TLabel").pack(anchor="w",pady=(0,20))
+        self.restore_button=ttk.Button(recovery_tab,text="Restore original backup (experimental)",command=self.restore_original,style="Primary.TButton")
+        self.restore_button.pack(anchor="w",pady=(0,12))
         self.recovery_button=ttk.Button(recovery_tab,text="Advanced deployment / recovery",command=self.hardware)
         self.recovery_button.pack(anchor="w")
         upload_tab.columnconfigure(0,weight=1)
@@ -167,6 +170,32 @@ class App(Root):
         self.render()
         if self.library_error:
             messagebox.showwarning('Library','Could not load library. Original file will not be overwritten: '+self.library_error)
+
+    def restore_original(self):
+        if self.busy or not self.device.get():
+            return
+        folder=filedialog.askdirectory(title="Select ShuffleBooks-backup folder containing verified.json")
+        if not folder:
+            return
+        if not (Path(folder)/"verified.json").is_file():
+            messagebox.showerror("Recovery","Select the parent backup folder, not its device subfolder.")
+            return
+        safety=filedialog.askdirectory(title="Choose folder for current-state safety backup")
+        if not safety:
+            return
+        if simpledialog.askstring("Confirm restore","This replaces iPod files with the selected backup. Type RESTORE to continue.")!="RESTORE":
+            return
+        root=Path(self.device.get())
+        self.busy=True
+        self.controls(False)
+        self.status.set("Verifying original backup. Do not disconnect.")
+        def work():
+            try:
+                saved=restore_snapshot(root,folder,safety,confirmed=True,progress=lambda m,p:self.progress_events.put((m,p)))
+                self.events.put((True,f"Restore verified. Safety backup: {saved}"))
+            except Exception as e:
+                self.events.put((False,str(e)))
+        threading.Thread(target=work,daemon=True).start()
 
     def create_backup(self):
         if self.busy or not self.device.get():
@@ -488,7 +517,7 @@ class App(Root):
         threading.Thread(target=work,daemon=True).start()
 
     def controls(self,enabled):
-        for button in (self.refresh_button,self.installed_button,self.eject_button,self.add_button,self.folder_button,self.remove_button,self.preview_button,self.sync_button,self.test_button,self.backup_button):
+        for button in (self.refresh_button,self.installed_button,self.eject_button,self.add_button,self.folder_button,self.remove_button,self.preview_button,self.sync_button,self.test_button,self.backup_button,self.restore_button):
             button.configure(state="normal" if enabled else "disabled")
         self.device.configure(state="readonly" if enabled else "disabled")
         self.progress.stop()
