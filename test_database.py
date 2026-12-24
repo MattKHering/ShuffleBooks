@@ -46,8 +46,7 @@ class DatabaseTests(unittest.TestCase):
         struct.pack_into("<I",header,68,ph+72)
         extended=old[:ph]+header+old[ph+24:]
         self.assertEqual(parse(extended)["playlists"][0]["tracks"],[0])
-        with self.assertRaises(DatabaseError):
-            append_books(extended,[])
+        self.assertEqual(append_books(extended,[]),extended)
     def test_truncated(self):
         with self.assertRaises(DatabaseError): parse(fixture()[:-1])
     def test_duplicate_id(self):
