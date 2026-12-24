@@ -13,6 +13,7 @@ from deployment import deploy
 from recovery import recover
 from audio_conversion import convert
 from full_backup import backup
+from initialize import empty_library
 from snapshot_restore import verify as verify_snapshot, restore as restore_snapshot
 from removal_plan import plan as plan_removal
 from removal_transaction import remove as remove_device_books
@@ -155,6 +156,8 @@ class App(Root):
         self.status=tk.StringVar(value="Add audiobooks or drop files into the library. Device writes require confirmation.")
         actions=ttk.Frame(upload_tab)
         actions.grid(sticky="ew",pady=(4,0))
+        self.init_button=ttk.Button(actions,text="Preview device initialization",command=self.preview_initialization)
+        self.init_button.pack(side="left",padx=(0,8))
         self.preview_button=ttk.Button(actions,text="Preview sync",command=self.preview)
         self.preview_button.pack(side="left")
         self.sync_button=ttk.Button(actions,text="Sync books (experimental)",command=self.sync,style="Primary.TButton")
@@ -196,6 +199,21 @@ class App(Root):
             except Exception as e:
                 self.events.put((False,str(e)))
         threading.Thread(target=work,daemon=True).start()
+
+    def preview_initialization(self):
+        if self.busy or not self.device.get():
+            messagebox.showinfo("Device setup","Connect and select your iPod first.")
+            return
+        try:
+            root=Path(self.device.get())
+            folder=root/"iPod_Control/iTunes"
+            original=(folder/"iTunesSD").read_bytes()
+            stats=(folder/"iTunesStats").read_bytes()
+            candidate,newstats=empty_library(original,stats)
+            count=len(parse(original)["tracks"])
+            messagebox.showinfo("Initialization preview",f"Validated empty library candidate.\n{count} existing tracks would be removed.\nNo device files were changed.\nInitialization writes are not enabled yet.")
+        except Exception as e:
+            messagebox.showerror("Initialization preview",str(e))
 
     def create_backup(self):
         if self.busy or not self.device.get():
@@ -517,7 +535,7 @@ class App(Root):
         threading.Thread(target=work,daemon=True).start()
 
     def controls(self,enabled):
-        for button in (self.refresh_button,self.installed_button,self.eject_button,self.add_button,self.folder_button,self.remove_button,self.preview_button,self.sync_button,self.test_button,self.backup_button,self.restore_button):
+        for button in (self.refresh_button,self.installed_button,self.eject_button,self.add_button,self.folder_button,self.remove_button,self.preview_button,self.sync_button,self.test_button,self.backup_button,self.restore_button,self.init_button):
             button.configure(state="normal" if enabled else "disabled")
         self.device.configure(state="readonly" if enabled else "disabled")
         self.progress.stop()
