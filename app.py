@@ -71,7 +71,7 @@ class App(Root):
         frame=ttk.Frame(self,padding=24)
         frame.grid(sticky="nsew")
         frame.columnconfigure(0,weight=1)
-        frame.rowconfigure(5,weight=1)
+        frame.rowconfigure(4,weight=1)
         ttk.Label(frame,text="ShuffleBooks",font=("Segoe UI",24,"bold")).grid(sticky="w")
         ttk.Label(frame,text="Your books. Your Shuffle. No iTunes.").grid(sticky="w",pady=(0,18))
         devicebar=ttk.Frame(frame)
@@ -88,7 +88,21 @@ class App(Root):
         self.eject_button.grid(row=0,column=3,padx=(8,0))
         self.space=tk.StringVar(value="Connect your Shuffle")
         ttk.Label(frame,textvariable=self.space).grid(sticky="w",pady=8)
-        toolbar=ttk.Frame(frame)
+        tabs=ttk.Notebook(frame)
+        tabs.grid(sticky="nsew")
+        backup_tab=ttk.Frame(tabs,padding=16)
+        upload_tab=ttk.Frame(tabs,padding=12)
+        recovery_tab=ttk.Frame(tabs,padding=16)
+        tabs.add(backup_tab,text="Backup")
+        tabs.add(upload_tab,text="Upload")
+        tabs.add(recovery_tab,text="Recovery")
+        ttk.Label(backup_tab,text="Create a verified copy of the original device before making changes.",wraplength=600).pack(anchor="w",pady=12)
+        ttk.Button(backup_tab,text="Create full backup",command=self.create_backup).pack(anchor="w")
+        ttk.Label(recovery_tab,text="Recover an interrupted experimental deployment. Full original snapshot restoration is not yet enabled.",wraplength=600).pack(anchor="w",pady=12)
+        ttk.Button(recovery_tab,text="Advanced deployment / recovery",command=self.hardware).pack(anchor="w")
+        upload_tab.columnconfigure(0,weight=1)
+        upload_tab.rowconfigure(1,weight=1)
+        toolbar=ttk.Frame(upload_tab)
         toolbar.grid(sticky="ew",pady=8)
         self.add_button=ttk.Button(toolbar,text="Add audiobooks",command=self.add)
         self.add_button.pack(side="left")
@@ -96,7 +110,7 @@ class App(Root):
         self.folder_button.pack(side="left",padx=8)
         self.remove_button=ttk.Button(toolbar,text="Remove from library",command=self.remove)
         self.remove_button.pack(side="left",padx=8)
-        self.library=ttk.Treeview(frame,columns=("size",),show="tree headings",selectmode="extended")
+        self.library=ttk.Treeview(upload_tab,columns=("size",),show="tree headings",selectmode="extended")
         self.library.heading("#0",text="Local audiobook library")
         self.library.heading("size",text="Size")
         self.library.column("size",width=130,stretch=False)
@@ -107,20 +121,38 @@ class App(Root):
             self.library.drop_target_register(DND_FILES)
             self.library.dnd_bind("<<Drop>>",self.drop_files)
         self.status=tk.StringVar(value="Add audiobooks or drop files into the library. Device writes require confirmation.")
-        ttk.Label(frame,textvariable=self.status,wraplength=650).grid(sticky="w",pady=12)
-        actions=ttk.Frame(frame)
+        actions=ttk.Frame(upload_tab)
         actions.grid(sticky="ew",pady=(4,0))
         self.preview_button=ttk.Button(actions,text="Preview sync",command=self.preview)
         self.preview_button.pack(side="left")
         self.sync_button=ttk.Button(actions,text="Sync books (experimental)",command=self.sync,style="Primary.TButton")
         self.sync_button.pack(side="right")
-        self.test_button=ttk.Button(frame,text="Advanced deployment / recovery",command=self.hardware)
+        self.test_button=ttk.Button(upload_tab,text="Advanced deployment / recovery",command=self.hardware)
         self.test_button.grid(sticky="e",pady=6)
+        ttk.Label(frame,textvariable=self.status,wraplength=650).grid(sticky="w",pady=12)
         self.after(100,self.poll)
         self.refresh()
         self.render()
         if self.library_error:
             messagebox.showwarning('Library','Could not load library. Original file will not be overwritten: '+self.library_error)
+
+    def create_backup(self):
+        if self.busy or not self.device.get():
+            return
+        root=Path(self.device.get())
+        folder=filedialog.askdirectory(title="Choose backup destination")
+        if not folder:
+            return
+        self.busy=True
+        self.controls(False)
+        self.status.set("Creating verified backup. Do not disconnect.")
+        def work():
+            try:
+                saved=backup(root,folder)
+                self.events.put((True,f"Verified backup saved: {saved}"))
+            except Exception as e:
+                self.events.put((False,str(e)))
+        threading.Thread(target=work,daemon=True).start()
 
     def refresh(self):
         try:
