@@ -29,6 +29,26 @@ def check(samples,ui=None):
         if ui:
             from types import SimpleNamespace
             from tkinter import filedialog
+            from shutil import copyfile
+            folder=root/"Folder Book"
+            folder.mkdir()
+            for n,sample in zip((1,2,10),samples):
+                copyfile(sample,folder/f"Chapter {n}.m4b")
+            app=ui.app
+            app.drop_files(SimpleNamespace(data=app.tk.call("list",str(folder))))
+            tree=app.library
+            if tree.item("0","open") or len(tree.get_children("0"))!=3:
+                raise ValueError("Collapsed folder import failed")
+            tree.item("0",open=True)
+            tree.selection_set("0.2")
+            grouped=app.upload_files()
+            if len(grouped)!=1 or [p.stem for p in grouped[0].chapters]!=["Chapter 1","Chapter 2","Chapter 10"]:
+                raise ValueError("Chapter selection failed")
+            grouped_result=stage(device,grouped,root/"grouped",local=True)
+            if len(grouped_result["books"])!=1 or len(grouped_result["tracks"])!=3:
+                raise ValueError("Chapter grouping failed")
+            app.remove_rows({0})
+            if app.books or len(list(folder.iterdir()))!=3:raise ValueError("Queue removal failed")
             picker=filedialog.askopenfilenames
             try:
                 filedialog.askopenfilenames=lambda **kw:[str(samples[0])]

@@ -8,7 +8,15 @@ Never unplug the device during a transfer, deletion, backup or restore.
 UPLOAD
 Choose Upload > Browse or drag files from Explorer into the list. You can
 pick several at once. Supported inputs are unprotected AAC M4B/M4A and MP3.
-Each file becomes one audiobook playlist. Files are copied without conversion.
+Drop a book folder into the queue or click Add folder. Each folder creates
+one audiobook playlist with its folder name as the spoken title. Nested audio
+files are sorted by relative path in natural number order (2 before 10).
+Use the arrow to show or hide chapters. Selecting a chapter uploads the
+whole book. The X beside each book removes it from the queue only.
+Drop individual files for separate books. Audio is copied without conversion.
+Keep only one book per folder. Covers and other non-audio files are ignored.
+If only part of a book is already present, the upload stops before writing.
+A verified backup is created automatically before every new transfer.
 Use Ctrl or Shift to select specific rows. Nothing highlighted means the whole
 queue. Check the count, size and confirmation list. Remove from queue affects
 only this window. Preview sync stages a local copy without writing the device.
@@ -25,7 +33,7 @@ title or album tags are skipped during this operation.
 
 New uploads have Speak book titles enabled by default. The application uses
 an installed Windows speech voice offline and writes only the title tag,
-falling back to the album or filename stem. One file equals one book.
+falling back to the album or filename stem. Loose files are separate books.
 Uncheck this option if your Windows speech components are unavailable.
 
 Safely eject. Hold VoiceOver to enter playlist selection and listen for book
@@ -67,7 +75,7 @@ a matching upload receipt may remain on disk. Do not retry interrupted writes
 blindly. Preserve the backup and journal. Safely eject before disconnecting.
 
 This unsigned build was tested on simulated volumes. Each new firmware
-behavior, including an empty library and MP3 resume, needs hardware testing.
+behavior, including multi-file chapter resume and an empty library, needs hardware testing.
 Try deleting one expendable track and restoring it before clearing a library.
 No Apple software, subscription or internet is needed.
 

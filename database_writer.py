@@ -65,6 +65,7 @@ def append_books(original, books):
     ids={int(t["dbid"],16) for t in parsed["tracks"]}|{int(p["dbid"],16) for p in parsed["playlists"]}
     paths={t["path"].casefold() for t in parsed["tracks"]}
     album=max((t["album_id"] for t in parsed["tracks"]),default=0)
+    active=None
     for book in books:
         path=book["path"]
         pp=PurePosixPath(path)
@@ -74,12 +75,15 @@ def append_books(original, books):
         duration=book["duration_ms"]
         if not 0<duration<2**32:
             raise ValueError("Invalid duration")
-        for ident in (book["dbid"],book["playlist_id"]):
+        continuation=book.get("chapter",1)>1
+        if continuation and (active!=book["playlist_id"] or book["chapter"]!=u32(playlists[-1],8)+1):
+            raise DatabaseError("Invalid chapter sequence")
+        for ident in ([book["dbid"]] if continuation else [book["dbid"],book["playlist_id"]]):
             if not 0<ident<2**64 or ident in ids:
                 raise ValueError("Invalid or duplicate ID")
             ids.add(ident)
         paths.add(path.casefold())
-        album+=1
+        if not continuation: album+=1
         t=bytearray(372)
         t[:4]=b"rths"
         put(t,4,372)
@@ -88,17 +92,20 @@ def append_books(original, books):
         t[24:24+len(raw)]=raw
         t[285]=1
         put(t,312,album)
-        struct.pack_into("<H",t,316,1)
+        struct.pack_into("<H",t,316,book.get("chapter",1))
         struct.pack_into("<Q",t,328,book["dbid"])
-        p=bytearray(48)
-        p[:4]=b"lphs"
-        put(p,4,48)
-        put(p,8,1)
-        struct.pack_into("<Q",p,16,book["playlist_id"])
-        put(p,24,4)
-        put(p,44,len(tracks))
+        if not continuation:
+            active=book["playlist_id"]
+            p=bytearray(44)
+            p[:4]=b"lphs"
+            struct.pack_into("<Q",p,16,active)
+            put(p,24,4)
+            playlists.append(p)
+        p=playlists[-1]
+        p.extend(struct.pack("<I",len(tracks)))
+        put(p,4,len(p))
+        put(p,8,u32(p,8)+1)
         tracks.append(t)
-        playlists.append(p)
     def section(header, records, start):
         h=bytearray(header)
         base=len(h)

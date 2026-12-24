@@ -9,6 +9,7 @@ import uuid
 from detect import detect
 from eject import eject
 from work_progress import Work
+from book_queue import FolderBook,queue_item,chapters,queue_size
 from sync_engine import stage
 import sys
 from sync_engine import FOLLOWUP
@@ -155,17 +156,23 @@ class App(Root):
         toolbar.grid(sticky="ew",pady=8)
         self.add_button=ttk.Button(toolbar,text="Browse…",command=self.add)
         self.add_button.pack(side="left")
-        self.folder_button=ttk.Button(toolbar,text="Import chapter folder",command=self.import_folder)
+        self.folder_button=ttk.Button(toolbar,text="Add folder…" if MANAGE else "Import chapter folder",command=self.import_folder)
         self.folder_button.pack(side="left",padx=8)
-        self.remove_button=ttk.Button(toolbar,text="Remove from queue",command=self.remove)
+        self.remove_button=ttk.Button(toolbar,text="Remove selected",command=self.remove)
         self.remove_button.pack(side="left",padx=8)
-        self.library=ttk.Treeview(upload_tab,columns=("size",),show="tree headings",selectmode="extended")
-        self.library.heading("#0",text="Upload queue • drop files here")
+        self.library=ttk.Treeview(upload_tab,columns=("size","remove") if MANAGE else ("size",),show="tree headings",selectmode="extended")
+        self.library.heading("#0",text="Upload queue • drop books or folders here")
         if MANAGE:
             ttk.Button(toolbar,text="Select all",command=lambda:self.library.selection_set(self.library.get_children())).pack(side="left")
             self.queue_info=tk.StringVar(value="Drop audiobook files below")
             ttk.Label(toolbar,textvariable=self.queue_info).pack(side="right",padx=8)
             self.library.bind("<<TreeviewSelect>>",lambda event:self.queue_summary())
+            self.library.heading("remove",text="Remove")
+            self.library.column("remove",width=86,anchor="center",stretch=False)
+            self.library.bind("<Button-1>",self.queue_click)
+            self.library.bind("<Delete>",lambda event:self.remove() if not self.busy else None)
+            self.library.tag_configure("chapter",foreground="#52647a",background="#f3f6fa")
+            self.library.tag_configure("folder",foreground="#174a88",font=("Segoe UI",10,"bold"))
         self.library.heading("size",text="Size")
         self.library.column("size",width=130,stretch=False)
         self.library.column("#0",width=460)
@@ -192,7 +199,7 @@ class App(Root):
         self.sync_button=ttk.Button(actions,text="Sync books (experimental)",command=self.sync,style="Primary.TButton")
         self.sync_button.pack(side="right")
         self.test_button=self.recovery_button
-        ttk.Label(upload_tab,text="Browse or drop M4B, M4A or MP3 files here. Highlight rows to upload just those files. With no selection, the entire queue uploads." if MANAGE else "Bravo and Charlie are preselected. Alpha must already be installed." if MULTI else "Alpha.m4b is preselected. Preview first. Keep the backup created during sync." if TEST_MODE else "Drag and drop M4B or M4A files into the library. Device writes remain experimental.",style="Muted.TLabel",wraplength=650).grid(sticky="w",pady=8)
+        ttk.Label(upload_tab,text="Drop a folder for one book, or files for separate books. Use the arrow to see chapters. Selecting a chapter selects its whole book. × removes a book from this queue only." if MANAGE else "Bravo and Charlie are preselected. Alpha must already be installed." if MULTI else "Alpha.m4b is preselected. Preview first. Keep the backup created during sync." if TEST_MODE else "Drag and drop M4B or M4A files into the library. Device writes remain experimental.",style="Muted.TLabel",wraplength=650).grid(sticky="w",pady=8)
         ttk.Label(frame,textvariable=self.status,wraplength=650).grid(sticky="w",pady=12)
         self.progress=ttk.Progressbar(frame,mode="determinate",maximum=100)
         self.progress.grid(sticky="ew",pady=(0,6))
@@ -208,10 +215,10 @@ class App(Root):
             self.library_error=None
             for button in (self.folder_button,self.remove_button,self.add_button,
                            self.test_button,self.init_button,self.installed_button):
-                if MANAGE and button in (self.remove_button,self.add_button): continue
+                if MANAGE and button in (self.folder_button,self.remove_button,self.add_button): continue
                 button.pack_forget() if button.winfo_manager()=="pack" else button.grid_remove()
             self.sync_button.configure(text="Upload" if MANAGE else "Add Bravo and Charlie" if MULTI else "Sync Alpha (experimental)")
-            self.status.set("Choose Wipe / Manage to browse the selected iPod." if MANAGE else "Check the drive, then preview Bravo and Charlie." if MULTI else "Alpha only. Check the drive and preview before syncing.")
+            self.status.set("Browse or drop M4B, M4A or MP3 files and book folders. Upload includes a verified backup." if MANAGE else "Check the drive, then preview Bravo and Charlie." if MULTI else "Alpha only. Check the drive and preview before syncing.")
         self.render()
         if self.library_error:
             messagebox.showwarning('Library','Could not load library. Original file will not be overwritten: '+self.library_error)
@@ -443,14 +450,46 @@ class App(Root):
             if tmp and tmp.exists(): tmp.unlink(missing_ok=True)
 
     def enqueue(self,paths):
-        from local_audio import EXTENSIONS
         if not paths or self.busy:return
-        if any(not p.is_file() or p.suffix.lower() not in EXTENSIONS for p in paths):
-            messagebox.showerror("Upload","Choose M4B, M4A or MP3 files. Folders and other file types cannot be added.")
+        try:
+            incoming=[queue_item(p) for p in paths]
+        except (OSError,ValueError) as exc:
+            messagebox.showerror("Upload",str(exc))
             return
-        self.books=list(dict.fromkeys(self.books+paths))
+        # A folder supersedes its loose chapter files in this queue.
+        items=list(dict.fromkeys(self.books+incoming))
+        folders={item.root:item for item in items if isinstance(item,FolderBook)}
+        grouped={p for item in folders.values() for p in chapters(item)}
+        self.books=[i for i in items if (isinstance(i,FolderBook) and folders[i.root]==i)
+                    or (not isinstance(i,FolderBook) and i not in grouped)]
         self.render()
-        self.status.set(f"{len(self.books)} files in the queue. Select rows for a partial upload, or upload all.")
+        self.status.set(f"{len(self.books)} books queued. Highlight books to upload a subset, or upload all.")
+
+    def queue_click(self,event):
+        if self.library.identify_region(event.x,event.y) not in ("tree","cell"):return
+        key=self.library.identify_row(event.y)
+        if not key:return
+        if self.busy:return "break"
+        if self.library.identify_column(event.x)=="#2":
+            if not self.library.parent(key):self.remove_rows({int(key)})
+            return "break"
+        if "indicator" in self.library.identify_element(event.x,event.y):
+            self.library.item(key,open=not self.library.item(key,"open"))
+            return "break"
+
+    def selected_books(self):
+        return {int(self.library.parent(key) or key) for key in self.library.selection()
+                if self.library.exists(key)}
+
+    def remove_rows(self,indices):
+        if self.busy or not indices:return
+        keep=self.selected_books()-indices
+        remaining=[(i,b) for i,b in enumerate(self.books) if i not in indices]
+        self.books=[b for _,b in remaining]
+        self.render()
+        self.library.selection_set([str(j) for j,(i,_) in enumerate(remaining) if i in keep])
+        self.save_library()
+        self.status.set("Removed from the queue only. Your files and iPod are unchanged.")
 
     def add(self):
         if MANAGE:
@@ -489,6 +528,9 @@ class App(Root):
         if self.busy: return
         if folder is None: folder=filedialog.askdirectory(title="Select folder containing audiobook chapters")
         if not folder: return
+        if MANAGE:
+            self.enqueue([Path(folder)])
+            return
         root=Path(folder)
         def natural(p):
             return [(0,int(x)) if x.isdigit() else (1,x.casefold()) for x in re.split(r"(\d+)",p.name)]
@@ -522,33 +564,42 @@ class App(Root):
         threading.Thread(target=work,daemon=True).start()
 
     def remove(self):
-        selected={int(i) for i in self.library.selection()}
-        self.books=[p for i,p in enumerate(self.books) if i not in selected]
-        self.render()
-        self.save_library()
+        self.remove_rows(self.selected_books())
 
     def upload_files(self):
         if MULTI and not MANAGE:
             return list(SAMPLES)
-        return [self.books[int(i)] for i in self.library.selection()] or list(self.books)
+        selected=self.selected_books()
+        return [b for i,b in enumerate(self.books) if not selected or i in selected]
 
     def queue_summary(self):
         if not MANAGE:return
-        files=self.upload_files()
+        books=self.upload_files()
         try:
-            size=sum(p.stat().st_size for p in files)
-            self.queue_info.set(f"To upload: {len(files)} files • {size/1048576:.1f} MB")
-            self.sync_button.configure(text=f"Upload ({len(files)})")
+            size=sum(queue_size(item) for item in books)
+            count=sum(len(chapters(item)) for item in books)
+            self.queue_info.set(f"{len(books)} books • {count} files • {size/1048576:.1f} MB")
+            self.sync_button.configure(text=f"Upload ({len(books)})")
         except OSError:
             self.queue_info.set("File missing. Check the queue.")
 
     def render(self):
+        expanded={self.library.item(k,"text") for k in self.library.get_children() if self.library.item(k,"open")}
         self.library.delete(*self.library.get_children())
-        for i,p in enumerate(self.books):
-            try: size=f"{p.stat().st_size/1024**2:.1f} MB"
+        for i,item in enumerate(self.books):
+            folder=isinstance(item,FolderBook)
+            try: size=f"{queue_size(item)/1024**2:.1f} MB"
             except OSError: size="Missing file"
-            self.library.insert("","end",iid=str(i),text=p.name,values=(size,),tags=("missing",) if not p.is_file() else ())
-
+            values=(size,"×") if MANAGE else (size,)
+            self.library.insert("","end",iid=str(i),text=item.name,values=values,
+                tags=("missing" if size=="Missing file" else "folder" if folder else "book",),
+                open=folder and item.name in expanded)
+            if folder:
+                for j,path in enumerate(item.chapters,1):
+                    try: mb=f"{path.stat().st_size/1048576:.1f} MB"
+                    except OSError: mb="Missing file"
+                    self.library.insert(str(i),"end",iid=f"{i}.{j}",tags=("chapter",),
+                        text=f"{j:02}   {path.relative_to(item.root)}",values=(mb,""))
         self.queue_summary()
 
     def preview(self):
@@ -561,7 +612,7 @@ class App(Root):
         device=self.device.get()
         announce=MANAGE and self.speak.get()
         books=self.upload_files()
-        if any(not p.is_file() for p in books):
+        if any(not p.is_file() for item in books for p in chapters(item)):
             messagebox.showerror('Library','Some selected books are missing. Remove or reimport them before staging.')
             return
         self.busy=True
@@ -586,7 +637,7 @@ class App(Root):
         device=self.device.get()
         announce=MANAGE and self.speak.get()
         books=self.upload_files()
-        if any(not p.is_file() for p in books):
+        if any(not p.is_file() for item in books for p in chapters(item)):
             messagebox.showerror("Sync","Selected audiobook files are missing.")
             return
         folder=filedialog.askdirectory(title="Choose local backup and staging destination")
@@ -595,9 +646,9 @@ class App(Root):
         if root.is_relative_to(Path(device).resolve()):
             messagebox.showerror("Sync","Choose a destination outside the iPod.")
             return
-        names="\n".join(p.name for p in books[:6])
+        names="\n".join(f"{p.name} ({len(p.chapters)} chapters)" if isinstance(p,FolderBook) else p.name for p in books[:6])
         if len(books)>6: names+=f"\n… plus {len(books)-6} more"
-        if simpledialog.askstring("Confirm upload",f"Upload {len(books)} files to {device} after a verified backup?\n{names}\nType SYNC to confirm.")!="SYNC":
+        if simpledialog.askstring("Confirm upload",f"Upload {len(books)} books to {device} after a verified backup?\n{names}\nType SYNC to confirm.")!="SYNC":
             return
         self.busy=True
         self.controls(False)
