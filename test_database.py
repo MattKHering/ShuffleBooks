@@ -37,6 +37,17 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(updated[8:40],stats[8:])
         self.assertEqual(parse_stats(updated)["records"][1]["bookmark_raw"],0)
         self.assertTrue(parse(db)["tracks"][1]["remember_position"])
+    def test_extended_playlist_header(self):
+        old=fixture()
+        ph=460
+        header=bytearray(72)
+        header[:20]=old[ph:ph+20]
+        struct.pack_into("<I",header,4,72)
+        struct.pack_into("<I",header,68,ph+72)
+        extended=old[:ph]+header+old[ph+24:]
+        self.assertEqual(parse(extended)["playlists"][0]["tracks"],[0])
+        with self.assertRaises(DatabaseError):
+            append_books(extended,[])
     def test_truncated(self):
         with self.assertRaises(DatabaseError): parse(fixture()[:-1])
     def test_duplicate_id(self):
