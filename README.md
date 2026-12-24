@@ -2,7 +2,13 @@
 
 Offline audiobook manager for iPod Shuffle fourth generation. No iTunes or Apple software dependencies.
 
-## Current milestone: hardware feasibility
+## Windows library manager
+
+See [the library manager guide](MANAGER_README.txt) for upload, selective deletion, backups and recovery. Run `build_manager.ps1` with Windows Python 3.12 and Tk to build the current manager. Its output is in `../Upload`. The existing Windows preview workflow builds the earlier preview.
+
+For the full test suite, install TinyTag 2.1.2 and place the optional Alpha.m4b, Bravo.m4b, Charlie.m4b and My Chapter.mp3 test fixtures in the parent of the checkout. Run `python -m unittest discover -v`. Media-dependent tests skip when fixtures are absent.
+
+## Hardware feasibility
 
 Independent per-book resume and embedded chapter navigation are unverified hardware requirements. Do not replace the database until backed up and validated.
 

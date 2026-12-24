@@ -1,0 +1,41 @@
+ShuffleBooks | Three-book test | Windows x64
+Use this build only on the Shuffle where Alpha already works.
+No Apple software, installation, account or internet is required.
+
+1. Before connecting, pause Alpha at a marker you can remember. Write down
+   its chapter and marker. Keep the original pre-Alpha backup separately.
+2. Extract the entire new ZIP into a new PC folder. Close the previous app.
+   Connect the Shuffle, launch ShuffleBooks.exe and check Find iPod, drive
+   and capacity. The title should say Three-book test.
+3. Upload > Preview sync. Choose a local folder. Both books are included
+   regardless of row selection. Confirm the retained count includes Alpha
+   and your music. Expect zero duplicates on the first run. Stop on errors.
+4. Upload > Add Bravo and Charlie. Choose a local folder with space for a
+   full backup plus staging. Type SYNC. Wait for 2 added, 0 skipped.
+   Save the new automatic backup path. It includes Alpha and its progress.
+   Never unplug during writes. Use Windows Safely Remove Hardware.
+5. Select Alpha first and check its position against your note. Confirm an
+   original song plays. Use the VoiceOver playlist menu to locate Bravo and
+   Charlie. Announcements may be numbered. Identify each by its spoken audio.
+6. Pause Bravo at a distinctive early marker and Charlie at a later one.
+   Write down the three positions. Switch among all three and check each
+   resumes near its own marker. Update the notes, power off for 15 seconds,
+   then repeat. Record any restart, wrong book or lost progress.
+
+If anything fails, stop and keep the staging folder and backups. To undo
+this sync, reconnect the same Shuffle under the same drive letter. Recovery
+> Restore original backup > select the NEW automatic ShuffleBooks-backup
+folder containing verified.json, added.json and device. Choose a separate
+PC folder for a safety copy and type RESTORE. Wait for verification, then
+eject. This rolls playback progress back to the time of the backup.
+Do not select the older pre-Alpha backup to undo only this step.
+
+This unsigned build verifies the existing Alpha file, preserves existing
+track and statistics records, and only stages the supplied two samples.
+It cannot guarantee firmware behavior. Do not use on the only copy of
+valuable data. The embedded Alpha fixture is only used by --self-test.
+
+Build from source with Python 3.12, Tk and PyInstaller 6.11.1. Put the
+three original Actions samples (artifact 17728597052) in the parent of
+the source directory. Run build_multi.ps1. Copy Bravo.m4b and Charlie.m4b
+beside the resulting exe. Run --self-test report.txt and check for PASS.

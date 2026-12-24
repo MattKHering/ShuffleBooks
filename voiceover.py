@@ -24,19 +24,26 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
 try {
-    $s.SetOutputToWaveFile($env:SB_WAV)
+    $format=[System.Speech.AudioFormat.SpeechAudioFormatInfo]::new(22050,[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,[System.Speech.AudioFormat.AudioChannel]::Mono)
+    $s.SetOutputToWaveFile($env:SB_WAV,$format)
     $s.Speak($env:SB_TITLE)
 } finally { $s.Dispose() }
 """
     with tempfile.TemporaryDirectory() as tmp:
         wav=Path(tmp)/"speech.wav"
-        converted=Path(tmp)/"voice.wav"
+
         env=dict(os.environ,SB_WAV=str(wav),SB_TITLE=title)
-        subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],env=env,check=True,timeout=60)
-        subprocess.run(["ffmpeg","-nostdin","-v","error","-y","-i",str(wav),"-ac","1","-ar","22050","-c:a","pcm_s16le",str(converted)],check=True,timeout=60)
-        with wave.open(str(converted),"rb") as audio:
-            if audio.getnchannels()!=1 or audio.getsampwidth()!=2 or audio.getnframes()==0:
+        subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],env=env,check=True,timeout=60,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        with wave.open(str(wav),"rb") as audio:
+            if (audio.getnchannels()!=1 or audio.getsampwidth()!=2 or
+                audio.getframerate()!=22050 or audio.getnframes()==0):
                 raise ValueError("Invalid announcement audio")
-        with target.open("xb") as out:
-            out.write(converted.read_bytes())
+            with wave.open(str(target),"wb") as out:
+                out.setparams(audio.getparams())
+                out.writeframes(audio.readframes(audio.getnframes()))
     return target
+
+def book_title(path, fallback=True):
+    from tinytag import TinyTag
+    tag=TinyTag.get(str(path),duration=False)
+    return " ".join((tag.title or tag.album or (path.stem if fallback else "")).split())[:200]

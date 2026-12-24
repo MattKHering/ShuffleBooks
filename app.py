@@ -8,7 +8,15 @@ import queue
 import uuid
 from detect import detect
 from eject import eject
+from work_progress import Work
 from sync_engine import stage
+import sys
+from sync_engine import FOLLOWUP
+MANAGE = "--manage-test" in sys.argv
+MULTI = "--multi-test" in sys.argv or MANAGE
+ALPHA_ONLY = "--alpha-test" in sys.argv
+TEST_MODE = MULTI or ALPHA_ONLY
+SAMPLES = [Path(sys.executable).parent/name for name in (["Alpha.m4b",*FOLLOWUP] if MANAGE else FOLLOWUP if MULTI else ["Alpha.m4b"])]
 from deployment import deploy
 from recovery import recover
 from audio_conversion import convert
@@ -75,7 +83,7 @@ class App(Root):
         self.books=[]
         self.library_error=None
         try:
-            if self.library_path.exists():
+            if not MANAGE and self.library_path.exists():
                 data=json.loads(self.library_path.read_text(encoding='utf-8'))
                 if data.get('version')!=1 or not isinstance(data.get('books'),list): raise ValueError('Unknown library format')
                 self.books=list(dict.fromkeys(Path(p) for p in data['books'] if isinstance(p,str) and Path(p).is_absolute()))
@@ -83,6 +91,11 @@ class App(Root):
             self.library_error=str(e)
         self.events=queue.Queue()
         self.progress_events=queue.Queue()
+        self.item_events=queue.Queue()
+        def report(message,percent):
+            self.progress_events.put((message,percent))
+        report.items=lambda done,total:self.item_events.put((done,total))
+        self.report_progress=report
         self.busy=False
         self.protocol("WM_DELETE_WINDOW",self.close)
         self.columnconfigure(0,weight=1)
@@ -118,6 +131,12 @@ class App(Root):
         recovery_tab=ttk.Frame(tabs,padding=16)
         tabs.add(backup_tab,text="Backup")
         tabs.add(upload_tab,text="Upload")
+        from library_tab import LibraryTab
+        self.manager=LibraryTab(tabs,self)
+        tabs.add(self.manager,text="Wipe / Manage")
+        self.device.bind("<<ComboboxSelected>>",self.manager.invalidate,add="+")
+        self.device.bind("<<ComboboxSelected>>",self.manager.auto_load,add="+")
+        tabs.bind("<<NotebookTabChanged>>",self.manager.auto_load,add="+")
         tabs.add(recovery_tab,text="Recovery")
         ttk.Label(backup_tab,text="Protect your original iPod",style="Section.TLabel").pack(anchor="w",pady=(8,4))
         ttk.Label(backup_tab,text="Save your music, settings and playlists to your computer before making changes.",wraplength=650,style="Muted.TLabel").pack(anchor="w",pady=(0,20))
@@ -134,14 +153,19 @@ class App(Root):
         upload_tab.rowconfigure(1,weight=1)
         toolbar=ttk.Frame(upload_tab)
         toolbar.grid(sticky="ew",pady=8)
-        self.add_button=ttk.Button(toolbar,text="Add audiobooks",command=self.add)
+        self.add_button=ttk.Button(toolbar,text="Browse…",command=self.add)
         self.add_button.pack(side="left")
         self.folder_button=ttk.Button(toolbar,text="Import chapter folder",command=self.import_folder)
         self.folder_button.pack(side="left",padx=8)
-        self.remove_button=ttk.Button(toolbar,text="Remove from library",command=self.remove)
+        self.remove_button=ttk.Button(toolbar,text="Remove from queue",command=self.remove)
         self.remove_button.pack(side="left",padx=8)
         self.library=ttk.Treeview(upload_tab,columns=("size",),show="tree headings",selectmode="extended")
-        self.library.heading("#0",text="Local audiobook library")
+        self.library.heading("#0",text="Upload queue • drop files here")
+        if MANAGE:
+            ttk.Button(toolbar,text="Select all",command=lambda:self.library.selection_set(self.library.get_children())).pack(side="left")
+            self.queue_info=tk.StringVar(value="Drop audiobook files below")
+            ttk.Label(toolbar,textvariable=self.queue_info).pack(side="right",padx=8)
+            self.library.bind("<<TreeviewSelect>>",lambda event:self.queue_summary())
         self.library.heading("size",text="Size")
         self.library.column("size",width=130,stretch=False)
         self.library.column("#0",width=460)
@@ -160,19 +184,67 @@ class App(Root):
         self.init_button.pack(side="left",padx=(0,8))
         self.preview_button=ttk.Button(actions,text="Preview sync",command=self.preview)
         self.preview_button.pack(side="left")
+        if MANAGE:
+            self.title_button=ttk.Button(actions,text="Add missing spoken titles",command=self.add_titles)
+            self.title_button.pack(side="left",padx=6)
+            self.speak=tk.BooleanVar(value=True)
+            ttk.Checkbutton(actions,text="Speak book titles",variable=self.speak).pack(side="left")
         self.sync_button=ttk.Button(actions,text="Sync books (experimental)",command=self.sync,style="Primary.TButton")
         self.sync_button.pack(side="right")
         self.test_button=self.recovery_button
-        ttk.Label(upload_tab,text="Drag and drop M4B or M4A files into the library. Device writes remain experimental.",style="Muted.TLabel",wraplength=650).grid(sticky="w",pady=8)
+        ttk.Label(upload_tab,text="Browse or drop M4B, M4A or MP3 files here. Highlight rows to upload just those files. With no selection, the entire queue uploads." if MANAGE else "Bravo and Charlie are preselected. Alpha must already be installed." if MULTI else "Alpha.m4b is preselected. Preview first. Keep the backup created during sync." if TEST_MODE else "Drag and drop M4B or M4A files into the library. Device writes remain experimental.",style="Muted.TLabel",wraplength=650).grid(sticky="w",pady=8)
         ttk.Label(frame,textvariable=self.status,wraplength=650).grid(sticky="w",pady=12)
-        self.progress=ttk.Progressbar(frame,mode="indeterminate")
+        self.progress=ttk.Progressbar(frame,mode="determinate",maximum=100)
         self.progress.grid(sticky="ew",pady=(0,6))
         self.progress.grid_remove()
+        self.item_progress=ttk.Progressbar(frame,mode="determinate",maximum=100)
+        self.item_progress.grid(sticky="ew",pady=(0,5))
+        self.item_progress.grid_remove()
         self.after(100,self.poll)
         self.refresh()
+        if TEST_MODE:
+            self.title("ShuffleBooks | Library manager" if MANAGE else "ShuffleBooks | Three-book test" if MULTI else "ShuffleBooks | Alpha hardware test")
+            self.books=[] if MANAGE else SAMPLES
+            self.library_error=None
+            for button in (self.folder_button,self.remove_button,self.add_button,
+                           self.test_button,self.init_button,self.installed_button):
+                if MANAGE and button in (self.remove_button,self.add_button): continue
+                button.pack_forget() if button.winfo_manager()=="pack" else button.grid_remove()
+            self.sync_button.configure(text="Upload" if MANAGE else "Add Bravo and Charlie" if MULTI else "Sync Alpha (experimental)")
+            self.status.set("Choose Wipe / Manage to browse the selected iPod." if MANAGE else "Check the drive, then preview Bravo and Charlie." if MULTI else "Alpha only. Check the drive and preview before syncing.")
         self.render()
         if self.library_error:
             messagebox.showwarning('Library','Could not load library. Original file will not be overwritten: '+self.library_error)
+
+    def add_titles(self):
+        from title_update import pending,install
+        if self.busy or not self.device.get():
+            messagebox.showinfo("Spoken titles","Select your Shuffle first.")
+            return
+        try:
+            plan=pending(self.device.get())
+        except Exception as exc:
+            messagebox.showerror("Spoken titles",str(exc))
+            return
+        titles=list(plan[3].values())
+        if not titles:
+            messagebox.showinfo("Spoken titles","No missing audiobook titles with readable metadata were found.")
+            return
+        names="\n".join(titles[:10])
+        if len(titles)>10: names+=f"\n… plus {len(titles)-10} more"
+        if not messagebox.askyesno("Spoken titles",f"Add {len(titles)} missing titles to {plan[0]}?\n{names}\n\nThis backs up the Shuffle first and leaves playback records unchanged."):
+            return
+        folder=filedialog.askdirectory(title="Choose a backup destination on your PC")
+        if not folder:return
+        self.busy=True
+        self.controls(False)
+        self.status.set("Preparing spoken titles. Keep the Shuffle connected.")
+        def work():
+            try:
+                saved=install(plan,folder,confirmed=True,progress=self.report_progress)
+                self.events.put((True,f"Added {len(titles)} spoken titles. Playback records unchanged. Backup: {saved}"))
+            except Exception as exc:self.events.put((False,str(exc)))
+        threading.Thread(target=work,daemon=True).start()
 
     def restore_original(self):
         if self.busy or not self.device.get():
@@ -194,7 +266,7 @@ class App(Root):
         self.status.set("Verifying original backup. Do not disconnect.")
         def work():
             try:
-                saved=restore_snapshot(root,folder,safety,confirmed=True,progress=lambda m,p:self.progress_events.put((m,p)))
+                saved=restore_snapshot(root,folder,safety,confirmed=True,progress=self.report_progress)
                 self.events.put((True,f"Restore verified. Safety backup: {saved}"))
             except Exception as e:
                 self.events.put((False,str(e)))
@@ -227,18 +299,20 @@ class App(Root):
         self.status.set("Creating verified backup. Do not disconnect.")
         def work():
             try:
-                saved=backup(root,folder,progress=lambda message,percent:self.progress_events.put((message,percent)))
+                saved=backup(root,folder,progress=self.report_progress)
                 self.events.put((True,f"Verified backup saved: {saved}"))
             except Exception as e:
                 self.events.put((False,str(e)))
         threading.Thread(target=work,daemon=True).start()
 
     def refresh(self):
+        self.manager.invalidate()
         try:
             drives=[str(p) for p in detect()]
             self.device["values"]=drives
             self.device.set(drives[0] if len(drives)==1 else "")
             self.storage()
+            self.manager.auto_load()
         except Exception as e:
             self.status.set(str(e))
 
@@ -352,6 +426,7 @@ class App(Root):
             self.space.set(str(e))
 
     def save_library(self):
+        if MANAGE: return
         if self.library_error: return
         tmp=None
         try:
@@ -367,7 +442,21 @@ class App(Root):
         finally:
             if tmp and tmp.exists(): tmp.unlink(missing_ok=True)
 
+    def enqueue(self,paths):
+        from local_audio import EXTENSIONS
+        if not paths or self.busy:return
+        if any(not p.is_file() or p.suffix.lower() not in EXTENSIONS for p in paths):
+            messagebox.showerror("Upload","Choose M4B, M4A or MP3 files. Folders and other file types cannot be added.")
+            return
+        self.books=list(dict.fromkeys(self.books+paths))
+        self.render()
+        self.status.set(f"{len(self.books)} files in the queue. Select rows for a partial upload, or upload all.")
+
     def add(self):
+        if MANAGE:
+            names=filedialog.askopenfilenames(title="Choose audiobooks",filetypes=[("Audiobooks","*.m4b *.m4a *.mp3")])
+            self.enqueue([Path(n).resolve() for n in names])
+            return
         for name in filedialog.askopenfilenames(filetypes=[("AAC audiobooks","*.m4b *.m4a")]):
             path=Path(name).resolve()
             if path not in self.books:
@@ -376,9 +465,13 @@ class App(Root):
         self.save_library()
 
     def drop_files(self,event):
+        if TEST_MODE and not MANAGE: return
         if self.busy: return
         paths=[Path(p).resolve() for p in self.tk.splitlist(event.data)]
         folders=[p for p in paths if p.is_dir()]
+        if MANAGE:
+            self.enqueue(paths)
+            return "copy"
         if folders:
             if len(paths)!=1:
                 messagebox.showinfo('Import','Drop one chapter folder at a time, or multiple M4B files.')
@@ -434,22 +527,40 @@ class App(Root):
         self.render()
         self.save_library()
 
+    def upload_files(self):
+        if MULTI and not MANAGE:
+            return list(SAMPLES)
+        return [self.books[int(i)] for i in self.library.selection()] or list(self.books)
+
+    def queue_summary(self):
+        if not MANAGE:return
+        files=self.upload_files()
+        try:
+            size=sum(p.stat().st_size for p in files)
+            self.queue_info.set(f"To upload: {len(files)} files • {size/1048576:.1f} MB")
+            self.sync_button.configure(text=f"Upload ({len(files)})")
+        except OSError:
+            self.queue_info.set("File missing. Check the queue.")
+
     def render(self):
         self.library.delete(*self.library.get_children())
         for i,p in enumerate(self.books):
             try: size=f"{p.stat().st_size/1024**2:.1f} MB"
             except OSError: size="Missing file"
-            self.library.insert("","end",iid=str(i),text=p.stem,values=(size,),tags=("missing",) if not p.is_file() else ())
+            self.library.insert("","end",iid=str(i),text=p.name,values=(size,),tags=("missing",) if not p.is_file() else ())
+
+        self.queue_summary()
 
     def preview(self):
         if self.busy or not self.books or not self.device.get():
-            messagebox.showinfo("ShuffleBooks","Select an iPod and at least one chaptered audiobook.")
+            messagebox.showinfo("ShuffleBooks","Choose an iPod and add audiobook files.")
             return
         folder=filedialog.askdirectory(title="Choose a local preview folder")
         if not folder: return
         output=Path(folder)/("ShuffleBooks-"+uuid.uuid4().hex[:12])
         device=self.device.get()
-        books=[self.books[int(i)] for i in self.library.selection()] or list(self.books)
+        announce=MANAGE and self.speak.get()
+        books=self.upload_files()
         if any(not p.is_file() for p in books):
             messagebox.showerror('Library','Some selected books are missing. Remove or reimport them before staging.')
             return
@@ -458,7 +569,7 @@ class App(Root):
         self.status.set("Preparing local preview…")
         def work():
             try:
-                result=stage(device,books,output)
+                result=stage(device,books,output,alpha_only=ALPHA_ONLY,followup=MULTI and not MANAGE,local=MANAGE,announce=announce,progress=self.report_progress)
                 if result["status"]=="nothing_to_sync":
                     self.events.put((True,"All selected audiobooks already exist. No changes needed."))
                 else:
@@ -473,7 +584,8 @@ class App(Root):
             messagebox.showinfo("Sync","Select an iPod and audiobook files.")
             return
         device=self.device.get()
-        books=[self.books[int(i)] for i in self.library.selection()] or list(self.books)
+        announce=MANAGE and self.speak.get()
+        books=self.upload_files()
         if any(not p.is_file() for p in books):
             messagebox.showerror("Sync","Selected audiobook files are missing.")
             return
@@ -483,7 +595,9 @@ class App(Root):
         if root.is_relative_to(Path(device).resolve()):
             messagebox.showerror("Sync","Choose a destination outside the iPod.")
             return
-        if simpledialog.askstring("Experimental sync",f"Prepare and transfer {len(books)} selected books after a verified backup. Hardware compatibility is unverified. Type SYNC to confirm.")!="SYNC":
+        names="\n".join(p.name for p in books[:6])
+        if len(books)>6: names+=f"\n… plus {len(books)-6} more"
+        if simpledialog.askstring("Confirm upload",f"Upload {len(books)} files to {device} after a verified backup?\n{names}\nType SYNC to confirm.")!="SYNC":
             return
         self.busy=True
         self.controls(False)
@@ -491,12 +605,15 @@ class App(Root):
         def work():
             try:
                 output=root/("ShuffleBooks-"+uuid.uuid4().hex)
-                result=stage(device,books,output)
+                work=Work(self.report_progress)
+                result=stage(device,books,output,alpha_only=ALPHA_ONLY,followup=MULTI and not MANAGE,local=MANAGE,announce=announce,progress=work)
                 if result["status"]=="nothing_to_sync":
                     self.events.put((True,"All selected audiobooks already exist. No changes made."))
                     return
-                saved=backup(device,root)
-                deploy(device,output,experimental=True)
+                saved=backup(device,root,progress=work)
+                from snapshot_restore import record_additions
+                record_additions(saved,result)
+                deploy(device,output,experimental=True,progress=work)
                 self.events.put((True,f"Sync finished: {len(result['books'])} added, {len(result.get('skipped',[]))} skipped. Backup: {saved}. Playback compatibility unverified."))
             except Exception as e:
                 logging.getLogger("shufflebooks").error("Operation failed: %s",type(e).__name__)
@@ -535,41 +652,63 @@ class App(Root):
         threading.Thread(target=work,daemon=True).start()
 
     def controls(self,enabled):
+        self.manager.enabled(enabled)
+        if MANAGE: self.title_button.configure(state="normal" if enabled else "disabled")
         for button in (self.refresh_button,self.installed_button,self.eject_button,self.add_button,self.folder_button,self.remove_button,self.preview_button,self.sync_button,self.test_button,self.backup_button,self.restore_button,self.init_button):
             button.configure(state="normal" if enabled else "disabled")
         self.device.configure(state="readonly" if enabled else "disabled")
-        self.progress.stop()
-        if enabled:
-            self.progress.grid_remove()
-        else:
-            self.progress.configure(mode="indeterminate",value=0)
+        self.item_progress.grid_remove()
+        if not enabled:
+            self.item_events=queue.Queue()
+            self.progress_events=queue.Queue()
+            self.progress.configure(value=0)
             self.progress.grid()
-            self.progress.start(12)
 
     def poll(self):
         try:
             while True:
-                message,percent=self.progress_events.get_nowait()
-                if self.busy:
-                    self.status.set(message)
-                    self.progress.stop()
-                    if percent is None:
-                        self.progress.configure(mode="indeterminate")
-                        self.progress.start(12)
-                    else:
-                        self.progress.configure(mode="determinate",value=percent)
+                done,total=self.item_events.get_nowait()
+                if self.busy and done<total:
+                    self.item_progress.configure(value=100*done/total)
+                    self.item_progress.grid()
+                else:self.item_progress.grid_remove()
+        except queue.Empty:pass
+        latest=None
+        try:
+            while True:
+                latest=self.progress_events.get_nowait()
         except queue.Empty: pass
+        if self.busy and latest:
+            message,percent=latest
+            value=min(99,int(percent or 0))
+            self.progress.configure(value=value)
+            self.status.set(f"{value}%  •  {message}")
         try:
             ok,msg=self.events.get_nowait()
             self.busy=False
+            if ok:
+                self.progress.configure(value=100)
+                current=self.progress_events
+                self.after(2500,lambda:self.progress.grid_remove() if current is self.progress_events else None)
+            else:
+                self.progress.grid_remove()
             self.controls(True)
             self.storage()
+            if ok and isinstance(msg,tuple) and msg[0]=="inventory":
+                self.manager.received(msg[1])
+                msg=("Inventory loaded. Check only the items you want to remove." if msg[1][1] is not None else "Read-only inventory. Database validation failed.")
+            else:
+                self.manager.invalidate()
+                if ok and self.manager.master.select()==str(self.manager):
+                    if str(msg).startswith("Removed "):
+                        messagebox.showinfo("Library updated",msg)
+                    self.after_idle(self.manager.auto_load)
             if ok and isinstance(msg,Path):
                 if msg not in self.books: self.books.append(msg)
                 self.render()
                 self.save_library()
                 msg=f"Converted and added {msg.name}"
-            self.status.set(msg)
+            self.status.set(f"100%  •  {msg}" if ok else msg)
             if not ok: messagebox.showerror("Operation failed",msg)
         except queue.Empty: pass
         self.after(100,self.poll)
@@ -584,15 +723,31 @@ if __name__=="__main__":
     if "--self-test" in sys.argv:
         report=Path(sys.argv[sys.argv.index("--self-test")+1])
         try:
-            import tkinterdnd2
-            for tool in ("ffmpeg","ffprobe"):
+            if not TEST_MODE:
+                import tkinterdnd2
+            for tool in (() if TEST_MODE else ("ffmpeg","ffprobe")):
                 subprocess.check_output([tool,"-version"],stderr=subprocess.STDOUT,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),timeout=30)
             root=App()
             root.withdraw()
             root.update_idletasks()
             root.update()
+            assert root.manager.winfo_exists()
             assert root.sync_button.winfo_exists()
+            if TEST_MODE:
+                assert root.books==([] if MANAGE else SAMPLES)
+                assert not root.installed_button.winfo_manager()
+                assert not root.test_button.winfo_manager()
             assert root.eject_button.winfo_exists()
+            if MANAGE:
+                assert DND_FILES and root.add_button.winfo_manager()
+                from manager_check import check
+                check(SAMPLES,root.manager)
+            elif MULTI:
+                from multi_check import exercise_multi
+                exercise_multi(SAMPLES)
+            elif TEST_MODE:
+                from alpha_check import exercise
+                exercise(Path(sys.executable).parent/"Alpha.m4b")
             root.destroy()
             report.write_text("PASS",encoding="utf-8")
         except Exception as e:

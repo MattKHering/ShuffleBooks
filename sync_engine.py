@@ -8,13 +8,25 @@ from pathlib import Path
 from database import parse
 from database_writer import append_books
 from bookmarks import migrate
-from voiceover import generate
+from voiceover import generate,book_title
+from local_audio import EXTENSIONS,duration_ms
 
-def digest(path):
-    with path.open("rb") as f:
-        return hashlib.file_digest(f,"sha256").hexdigest()
+from work_progress import Work, digest, copy_file
+from full_backup import measure
 
-def stage(device, books, output):
+ALPHA_HASH="745466af4100e1dec644c43562c2cd75874d1e0bb1fd585e0b7c04eb38d7c0d2"
+
+FOLLOWUP={
+    "Bravo.m4b":"968bfe13354498c8b780ad10936f7f4e422f0eac7ac6b760fb45174b9ea3d9b9",
+    "Charlie.m4b":"eabcfd85dcea21bb1d837ebf0db969d0ab9f5d7eacc7499b285d9de3bc7262ff",
+}
+
+def stage(device, books, output, *, alpha_only=False, followup=False,local=False,announce=False,progress=None):
+    samples={"Alpha.m4b":ALPHA_HASH,**FOLLOWUP} if followup=="library" else FOLLOWUP
+    if followup and [Path(b).name for b in books]!=list(samples):
+        raise ValueError("Both Bravo and Charlie must be selected in order")
+    if alpha_only and (len(books)!=1 or Path(books[0]).name!="Alpha.m4b"):
+        raise ValueError("Select only the supplied Alpha.m4b")
     device=Path(device).resolve(strict=True)
     output=Path(output).resolve()
     if output==device or device in output.parents:
@@ -35,41 +47,89 @@ def stage(device, books, output):
     entries=[]
     sources=[]
     skipped=[]
+    nested=isinstance(progress,Work)
+    work=progress if nested else Work(progress)
+    books=list(books)
+    # Source hash, stage copy, source recheck and staged hash. Upload
+    # adds staged validation, device copy and device readback.
+    factor=7 if nested else 4
+    work.total=factor*sum(Path(b).stat().st_size for b in books if Path(b).is_file())
+    if nested:work.total+=4*measure(device)
+    alpha=[]
     known=set()
     fingerprints={}
+    indexed=[]
     for track in existing["tracks"]:
         relative=track["path"].lstrip("/").replace(":","/")
         path=(device/relative).resolve()
-        if path.is_relative_to(device) and path.is_file() and path.suffix.lower() in (".m4b",".m4a"):
-            known.add(digest(path))
+        if path.is_relative_to(device) and path.is_file() and path.suffix.lower() in EXTENSIONS:
+            indexed.append((track,path))
+    work.total+=sum(p.stat().st_size for _,p in indexed)
+    work.phase("Checking existing media for duplicates")
+    for track,path in indexed:
+        media_hash=digest(path,work)
+        known.add(media_hash)
+        if media_hash==ALPHA_HASH:
+            alpha.append(track["index"])
+    if followup and followup!="library":
+        if len(alpha)!=1 or not any(p["type"]==4 and p["tracks"]==alpha for p in existing["playlists"]):
+            raise ValueError("Expected one installed Alpha audiobook. No changes made.")
     for book in books:
         src=Path(book).resolve(strict=True)
-        if not src.is_file() or src.suffix.lower() not in (".m4b",".m4a"):
+        if not src.is_file() or src.suffix.lower() not in (EXTENSIONS if local else (".m4b",".m4a")):
             raise ValueError("Expected chaptered AAC audiobook")
-        fingerprint=digest(src)
+        work.phase(f"Checking {src.name}")
+        fingerprint=digest(src,work)
+        if followup and fingerprint!=samples.get(src.name):
+            raise ValueError(f"Incorrect sample: {src.name}")
+        if alpha_only and fingerprint!=ALPHA_HASH:
+            raise ValueError("Alpha.m4b does not match the verified test sample")
         if fingerprint in known:
+            work.total-=(factor-1)*src.stat().st_size
             skipped.append(src.name)
             continue
         known.add(fingerprint)
         fingerprints[src]=fingerprint
-        info=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_format","-show_streams","-show_chapters","-of","json",str(src)],text=True,timeout=60,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)))
-        if not any(s.get("codec_name")=="aac" and s.get("codec_type")=="audio" for s in info["streams"]):
-            raise ValueError("AAC audio required")
-        if not info.get("chapters"):
-            raise ValueError("Embedded chapters required")
-        duration=round(float(info["format"]["duration"])*1000)
+        # The pinned fixture was independently probed at build time.
+        if local:
+            duration=duration_ms(src)
+        elif alpha_only or followup:
+            duration=180023
+        else:
+            info=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_format","-show_streams","-show_chapters","-of","json",str(src)],text=True,timeout=60,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0)))
+            if not any(s.get("codec_name")=="aac" and s.get("codec_type")=="audio" for s in info["streams"]):
+                raise ValueError("AAC audio required")
+            if not info.get("chapters"):
+                raise ValueError("Embedded chapters required")
+            duration=round(float(info["format"]["duration"])*1000)
         track_id=ident()
-        relative=f"iPod_Control/Music/F00/SB{track_id:016x}.m4b"
+        suffix=".mp3" if src.suffix.lower()==".mp3" else ".m4b"
+        relative=f"iPod_Control/Music/F00/SB{track_id:016x}{suffix}"
         if (device/relative).exists():
             raise ValueError("Destination already exists")
-        entries.append(dict(path="/"+relative,duration_ms=duration,dbid=track_id,playlist_id=ident(),title=src.stem))
+        entries.append(dict(path="/"+relative,duration_ms=duration,dbid=track_id,playlist_id=ident(),title=book_title(src) if local else src.stem))
         sources.append((src,relative))
     if not entries:
         if skipped:
+            work.finish("Duplicate check complete")
             return dict(status="nothing_to_sync",skipped=skipped,progress=dict(retained=len(existing["tracks"]),added=0,removed=0))
         raise ValueError("No books selected")
     candidate=append_books(old,entries)
     candidate,newstats,summary=migrate(old,candidate,stats)
+    if local or followup:
+        after=parse(candidate)
+        for track in existing["tracks"]:
+            start=track["offset"]
+            end=start+int.from_bytes(old[start+4:start+8],"little")
+            dest=after["tracks"][track["index"]]["offset"]
+            if candidate[dest:dest+end-start]!=old[start:end]:
+                raise ValueError("An existing track changed")
+        if newstats[4:len(stats)]!=stats[4:] or summary["removed"]:
+            raise ValueError("Playback records changed")
+        for prev,nxt in zip(existing["playlists"],after["playlists"]):
+            if (prev["dbid"]!=nxt["dbid"] or prev["type"]!=nxt["type"]
+                or nxt["tracks"][:len(prev["tracks"])]!=prev["tracks"]):
+                raise ValueError("Existing playlist changed")
     required=sum(s.stat().st_size for s,_ in sources)+len(candidate)+len(newstats)
     if shutil.disk_usage(device).free<required:
         raise ValueError("Insufficient device space")
@@ -86,18 +146,23 @@ def stage(device, books, output):
     for src,relative in sources:
         dst=output/"candidate"/relative
         dst.parent.mkdir(parents=True,exist_ok=True)
-        shutil.copy2(src,dst)
-        if digest(src)!=fingerprints[src] or digest(dst)!=fingerprints[src]:
+        work.phase(f"Staging {src.name}")
+        copy_file(src,dst,work)
+        work.phase(f"Verifying {src.name}")
+        if digest(src,work)!=fingerprints[src] or digest(dst,work)!=fingerprints[src]:
             raise IOError("Media copy verification failed")
-        media.append(dict(path=relative,sha256=digest(dst)))
+        media.append(dict(path=relative,sha256=fingerprints[src]))
     announcements=[]
-    for entry in entries:
+    for entry in ([] if (local and not announce) or alpha_only or followup else entries):
+        work.items("Preparing spoken titles",len(announcements),len(entries))
         voice=generate(entry["title"],entry["playlist_id"],output/"candidate")
         relative=voice.relative_to(output/"candidate").as_posix()
         if (device/relative).exists():
             raise ValueError("VoiceOver destination already exists")
         required+=voice.stat().st_size
+        if nested:work.total+=3*voice.stat().st_size
         announcements.append(dict(path=relative,sha256=digest(voice)))
+    if announcements:work.items("Spoken titles ready",len(announcements),len(entries))
     if shutil.disk_usage(device).free<required:
         raise ValueError("Insufficient space including announcements")
     if dbfile.read_bytes()!=old or statsfile.read_bytes()!=stats:
@@ -106,4 +171,5 @@ def stage(device, books, output):
         original_sha256={p.name:digest(p) for p in backup.iterdir()},
         candidate_sha256={p.name:digest(p) for p in target.iterdir()})
     (output/"manifest.json").write_text(json.dumps(manifest,indent=2),encoding="utf-8")
+    if not nested:work.finish("Preview verified")
     return manifest

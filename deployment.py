@@ -1,5 +1,6 @@
 """Experimental deployment. Not exposed in GUI pending hardware validation."""
 import json
+from work_progress import Work,stream
 import os
 import shutil
 from pathlib import Path
@@ -7,7 +8,7 @@ from sync_engine import digest
 from database import parse
 from playback_stats import parse as parse_stats, associate
 
-def deploy(device, package, *, experimental=False):
+def deploy(device, package, *, experimental=False,progress=None):
     if not experimental:
         raise PermissionError("Experimental deployment requires explicit opt-in")
     device=Path(device).resolve(strict=True)
@@ -33,6 +34,7 @@ def deploy(device, package, *, experimental=False):
         originals[name]=backup.read_bytes()
         replacements[name]=source.read_bytes()
     associate(parse(replacements["iTunesSD"]),parse_stats(replacements["iTunesStats"]))
+    work=progress if isinstance(progress,Work) else Work(progress)
     transfers=[]
     seen=set()
     for entry in manifest["media"]+manifest.get("announcements",[]):
@@ -45,11 +47,15 @@ def deploy(device, package, *, experimental=False):
         dst=(device/rel).resolve()
         if candidate not in src.parents or device not in dst.parents or dst.exists() or str(dst).casefold() in seen:
             raise ValueError("Unsafe or duplicate destination")
-        if digest(src)!=entry["sha256"]:
-            raise ValueError("Media checksum mismatch")
         seen.add(str(dst).casefold())
         transfers.append((src,dst,entry["sha256"]))
-    needed=sum(s.stat().st_size for s,_,_ in transfers)+sum(map(len,replacements.values()))
+    size=sum(s.stat().st_size for s,_,_ in transfers)
+    if not isinstance(progress,Work):work.total=3*size
+    work.phase("Validating staged files")
+    for src,_,expected in transfers:
+        if digest(src,work)!=expected:
+            raise ValueError("Media checksum mismatch")
+    needed=size+sum(map(len,replacements.values()))
     if shutil.disk_usage(device).free<needed:
         raise ValueError("Insufficient space")
     journal=package/"deployment-journal.json"
@@ -75,19 +81,22 @@ def deploy(device, package, *, experimental=False):
         finally:
             temp.unlink(missing_ok=True)
     try:
-        for src,dst,expected in transfers:
+        for index,(src,dst,expected) in enumerate(transfers,1):
+            work.phase(f"Uploading file {index} of {len(transfers)}")
             dst.parent.mkdir(parents=True,exist_ok=True)
             with dst.open("xb") as out:
                 created.append(dst)
                 with src.open("rb") as inp:
-                    shutil.copyfileobj(inp,out)
+                    stream(inp,out,work)
                 out.flush()
                 os.fsync(out.fileno())
-            if digest(dst)!=expected:
+            work.phase(f"Verifying file {index} of {len(transfers)} on iPod")
+            if digest(dst,work)!=expected:
                 raise IOError("Transfer verification failed")
         for name in names:
             if (dbdir/name).read_bytes()!=originals[name]:
                 raise RuntimeError("Device changed during transfer")
+        work.phase("Saving and verifying library and playback data")
         for name in ("iTunesStats","iTunesSD"):
             replace(dbdir/name,replacements[name])
             changed.append(name)
@@ -108,4 +117,5 @@ def deploy(device, package, *, experimental=False):
             raise RuntimeError("Rollback incomplete; retain package and reconnect device for recovery")
         raise
     journal.with_suffix(".result").write_text("committed",encoding="utf-8")
+    work.finish("Upload verified")
     return len(transfers)
