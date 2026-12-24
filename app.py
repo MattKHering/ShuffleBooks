@@ -9,6 +9,7 @@ import uuid
 from detect import detect
 from eject import eject
 from work_progress import Work
+from confirmation import confirm
 from book_queue import FolderBook,queue_item,chapters,queue_size
 from sync_engine import stage
 import sys
@@ -95,7 +96,8 @@ class App(Root):
         self.item_events=queue.Queue()
         def report(message,percent):
             self.progress_events.put((message,percent))
-        report.items=lambda done,total:self.item_events.put((done,total))
+        report.items=lambda done,total:self.item_events.put(("Titles",done,total,None,None))
+        report.transfer=lambda *event:self.item_events.put(event)
         self.report_progress=report
         self.busy=False
         self.protocol("WM_DELETE_WINDOW",self.close)
@@ -204,6 +206,9 @@ class App(Root):
         self.progress=ttk.Progressbar(frame,mode="determinate",maximum=100)
         self.progress.grid(sticky="ew",pady=(0,6))
         self.progress.grid_remove()
+        self.detail=ttk.Label(frame,text="",style="Muted.TLabel")
+        self.detail.grid(sticky="w",pady=(0,3))
+        self.detail.grid_remove()
         self.item_progress=ttk.Progressbar(frame,mode="determinate",maximum=100)
         self.item_progress.grid(sticky="ew",pady=(0,5))
         self.item_progress.grid_remove()
@@ -239,7 +244,7 @@ class App(Root):
             return
         names="\n".join(titles[:10])
         if len(titles)>10: names+=f"\n… plus {len(titles)-10} more"
-        if not messagebox.askyesno("Spoken titles",f"Add {len(titles)} missing titles to {plan[0]}?\n{names}\n\nThis backs up the Shuffle first and leaves playback records unchanged."):
+        if not confirm(self,"spoken titles",f"Add {len(titles)} missing titles to {plan[0]}?\n{names}\n\nThis backs up the Shuffle first and leaves playback records unchanged."):
             return
         folder=filedialog.askdirectory(title="Choose a backup destination on your PC")
         if not folder:return
@@ -265,7 +270,7 @@ class App(Root):
         safety=filedialog.askdirectory(title="Choose folder for current-state safety backup")
         if not safety:
             return
-        if simpledialog.askstring("Confirm restore","This replaces iPod files with the selected backup. Type RESTORE to continue.")!="RESTORE":
+        if not confirm(self,"restore",f"Replace files on {self.device.get()} with the backup below?\n\n{folder}\n\nA safety backup will be created first. Progress will revert to the selected snapshot."):
             return
         root=Path(self.device.get())
         self.busy=True
@@ -383,7 +388,7 @@ class App(Root):
                         if not folder: return
                         if Path(folder).resolve().is_relative_to(root):
                             raise ValueError("Backup must be outside the iPod.")
-                        if simpledialog.askstring("Experimental removal",f"Remove {len(playlists)} audiobook playlists and {len(result['unreferenced_media'])} unused media files? Hardware compatibility is unverified. Type REMOVE to confirm.",parent=window)!="REMOVE":
+                        if not confirm(window,"removal",f"Remove {len(playlists)} audiobook playlists and {len(result['unreferenced_media'])} unused media files from {root}? A verified backup will be created first."):
                             return
                         if (db/"iTunesSD").read_bytes()!=snapshot:
                             raise ValueError("Device inventory changed. Reopen On iPod.")
@@ -648,7 +653,7 @@ class App(Root):
             return
         names="\n".join(f"{p.name} ({len(p.chapters)} chapters)" if isinstance(p,FolderBook) else p.name for p in books[:6])
         if len(books)>6: names+=f"\n… plus {len(books)-6} more"
-        if simpledialog.askstring("Confirm upload",f"Upload {len(books)} books to {device} after a verified backup?\n{names}\nType SYNC to confirm.")!="SYNC":
+        if not confirm(self,"upload",f"Upload {len(books)} book(s) to {device}?\n\n{names}\n\nA full backup will be verified before transfer. Keep the Shuffle connected."):
             return
         self.busy=True
         self.controls(False)
@@ -682,7 +687,7 @@ class App(Root):
         backup_folder=filedialog.askdirectory(title="Choose local destination for verified full-device backup") if choice else None
         if choice and not backup_folder: return
         operation="DEPLOY" if choice else "RECOVER"
-        if simpledialog.askstring("Confirm experimental write",f"Type {operation} to confirm. Do not disconnect during operation.")!=operation:
+        if not confirm(self,"deployment" if choice else "recovery",f"{operation.title()} on {self.device.get()} using this package?\n\n{folder}\n\nKeep the Shuffle connected until the operation finishes."):
             return
         device=self.device.get()
         self.busy=True
@@ -709,6 +714,7 @@ class App(Root):
             button.configure(state="normal" if enabled else "disabled")
         self.device.configure(state="readonly" if enabled else "disabled")
         self.item_progress.grid_remove()
+        self.detail.grid_remove()
         if not enabled:
             self.item_events=queue.Queue()
             self.progress_events=queue.Queue()
@@ -716,14 +722,27 @@ class App(Root):
             self.progress.grid()
 
     def poll(self):
+        detail=None
         try:
             while True:
-                done,total=self.item_events.get_nowait()
-                if self.busy and done<total:
-                    self.item_progress.configure(value=100*done/total)
-                    self.item_progress.grid()
-                else:self.item_progress.grid_remove()
+                detail=self.item_events.get_nowait()
         except queue.Empty:pass
+        if self.busy and detail:
+            phase,done,total,verified,count=detail
+            if verified is None and done>=total:
+                self.item_progress.grid_remove()
+                self.detail.grid_remove()
+            else:
+                pct=100*done/max(1,total)
+                if verified is None:
+                    text=f"Spoken titles • {done} of {total} prepared"
+                else:
+                    text=(f"Upload {int(pct)}%  •  {done/1048576:.1f} of {total/1048576:.1f} MiB written"
+                          f"  •  {verified} of {count} files verified")
+                self.detail.configure(text=text)
+                self.detail.grid()
+                self.item_progress.configure(value=pct)
+                self.item_progress.grid()
         latest=None
         try:
             while True:
@@ -733,7 +752,7 @@ class App(Root):
             message,percent=latest
             value=min(99,int(percent or 0))
             self.progress.configure(value=value)
-            self.status.set(f"{value}%  •  {message}")
+            self.status.set(f"Overall {value}%  •  {message}")
         try:
             ok,msg=self.events.get_nowait()
             self.busy=False

@@ -1,6 +1,6 @@
 """Experimental deployment. Not exposed in GUI pending hardware validation."""
 import json
-from work_progress import Work,stream
+from work_progress import Work,stream,Transfer
 import os
 import shutil
 from pathlib import Path
@@ -81,21 +81,26 @@ def deploy(device, package, *, experimental=False,progress=None):
         finally:
             temp.unlink(missing_ok=True)
     try:
+        meter=Transfer(work,size,len(transfers))
         for index,(src,dst,expected) in enumerate(transfers,1):
             work.phase(f"Uploading file {index} of {len(transfers)}")
             dst.parent.mkdir(parents=True,exist_ok=True)
             with dst.open("xb") as out:
                 created.append(dst)
                 with src.open("rb") as inp:
-                    stream(inp,out,work)
+                    stream(inp,out,meter)
                 out.flush()
                 os.fsync(out.fileno())
+            meter.report("Verifying",True)
             work.phase(f"Verifying file {index} of {len(transfers)} on iPod")
             if digest(dst,work)!=expected:
                 raise IOError("Transfer verification failed")
+            meter.verified=index
+            meter.report("Verified",True)
         for name in names:
             if (dbdir/name).read_bytes()!=originals[name]:
                 raise RuntimeError("Device changed during transfer")
+        meter.report("Saving library",True)
         work.phase("Saving and verifying library and playback data")
         for name in ("iTunesStats","iTunesSD"):
             replace(dbdir/name,replacements[name])

@@ -30,7 +30,15 @@ def main():
     print("Back up all iPod files before continuing. Do not disconnect during writes.")
     print("Device:",device)
     print("Package:",args.package.resolve())
-    if input("Type "+args.operation.upper()+" to confirm: ")!=args.operation.upper():
+    import tkinter as tk
+    from confirmation import confirm
+    root=tk.Tk()
+    root.withdraw()
+    try:
+        approved=confirm(root,args.operation,f"Device: {device}\nPackage: {args.package.resolve()}\n\nVerify your backup before continuing. Keep the device connected.")
+    finally:
+        root.destroy()
+    if not approved:
         print("Cancelled; no writes performed.")
         return
     if args.operation=="deploy":

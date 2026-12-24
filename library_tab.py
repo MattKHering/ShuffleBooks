@@ -2,6 +2,7 @@ from tkinter import ttk, messagebox, filedialog, simpledialog
 import tkinter as tk
 import threading
 from pathlib import Path
+from confirmation import red_button
 from library_manager import scan,execute,deletion_plan
 
 class LibraryTab(ttk.Frame):
@@ -167,17 +168,13 @@ class LibraryTab(ttk.Frame):
         box.pack(side="left",fill="both",expand=True)
         for i in sorted(selected): box.insert("end",f"{rows[i][1]}   [{rows[i][0]}]\n{rows[i][3]}\n\n")
         box.configure(state="disabled")
-        phrase="WIPE" if not result["retained"] else "DELETE"
+        action="wipe" if not result["retained"] else "deletion"
         skip=tk.BooleanVar(win,value=False)
-        typed=tk.StringVar(win)
         ttk.Checkbutton(win,text="Skip backup for this deletion",variable=skip).pack(pady=(10,2))
         warning=ttk.Label(win,wraplength=600,justify="center")
         warning.pack(pady=4)
-        ttk.Label(win,text=f"Type {phrase} to confirm.").pack()
-        entry=ttk.Entry(win,textvariable=typed)
-        entry.pack()
         def proceed():
-            if entry.get()!=phrase or a.busy:return
+            if a.busy:return
             no_backup=skip.get()
             folder=None
             if not no_backup:
@@ -200,17 +197,18 @@ class LibraryTab(ttk.Frame):
             threading.Thread(target=worker,daemon=True).start()
         actions=ttk.Frame(win,padding=10)
         actions.pack()
-        ttk.Button(actions,text="Cancel",command=win.destroy).pack(side="left",padx=6)
-        go=ttk.Button(actions,text="Back up and delete",command=proceed,state="disabled")
+        cancel=ttk.Button(actions,text="Cancel",command=win.destroy)
+        cancel.pack(side="left",padx=8)
+        cancel.focus_set()
+        win.bind("<Escape>",lambda e:win.destroy())
+        go=red_button(actions,"Confirm "+action,proceed)
         go.pack(side="left")
         def mode_changed(*_):
-            typed.set("")
             if skip.get():
                 warning.configure(text="No recovery copy will be created. Deleted files and bookmarks may be lost permanently.",foreground="#a12622")
-                go.configure(text="Delete without backup")
+                go.configure(text=f"Confirm {action} without backup")
             else:
                 warning.configure(text="A full backup will be verified before anything is removed.",foreground="#172338")
-                go.configure(text="Back up and delete")
-        typed.trace_add("write",lambda *_:go.configure(state="normal" if typed.get()==phrase else "disabled"))
+                go.configure(text="Confirm "+action)
         skip.trace_add("write",mode_changed)
         mode_changed()

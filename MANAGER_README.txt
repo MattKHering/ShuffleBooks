@@ -20,7 +20,7 @@ A verified backup is created automatically before every new transfer.
 Use Ctrl or Shift to select specific rows. Nothing highlighted means the whole
 queue. Check the count, size and confirmation list. Remove from queue affects
 only this window. Preview sync stages a local copy without writing the device.
-Click Upload, choose a PC folder and type SYNC. A verified backup is required.
+Click Upload, choose a PC folder and click Confirm upload. A verified backup is required.
 Identical files are skipped. The queue resets when the app closes.
 Alpha, Bravo and Charlie are optional test files. They are not preselected.
 SPOKEN TITLES AND RESUME TEST
@@ -56,9 +56,8 @@ Select entire library
 includes unindexed audio and audiobooks and clears the indexed library, including bookmarks.
 Both bulk actions cover hidden results. Review deletion lists all choices.
 Check that your books are correctly identified, especially older MP3 files.
-Type DELETE for a partial removal or WIPE for the whole library. Click Back
-up and delete and choose a PC folder. To skip this backup, check Skip backup
-for this deletion before typing the confirmation. This option resets every
+Click the red Confirm deletion or Confirm wipe button and choose a PC folder. To skip this backup, check Skip backup
+for this deletion before confirming. This option resets every
 time. Deleted files and bookmarks may be lost permanently. Both modes update
 the library and playback statistics. Uploads still back up automatically.
 After completion reload the inventory.
@@ -66,7 +65,7 @@ The operation updates iTunesSD and iTunesStats. It does not format the drive.
 Unchecked files, settings, system files and unrelated data are preserved.
 Windows recycle and volume metadata directories are omitted from the listing.
 If the database cannot be read, only accessible files are shown, read-only.
-Progress tracks bytes copied and checked across the operation. Inventory
+Overall includes staging, backup and verification. Upload counts only media and spoken-title bytes written to the device. The file counter shows verified files. Wait for overall completion before unplugging. Inventory
 uses item counts. Spoken title preparation has its own count. Percentages
 measure work, not elapsed time. Wait for confirmation before ejecting.
 
@@ -74,7 +73,7 @@ RECOVERY
 Reconnect the same Shuffle at the same drive letter. On Recovery select
 Restore original backup and choose the automatic pre-operation backup folder
 containing verified.json. Choose a separate PC folder for a safety backup
-and type RESTORE. This reverts progress to the snapshot. Extra files without
+and click Confirm restore. This reverts progress to the snapshot. Extra files without
 a matching upload receipt may remain on disk. Do not retry interrupted writes
 blindly. Preserve the backup and journal. Safely eject before disconnecting.
 

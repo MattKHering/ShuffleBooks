@@ -7,7 +7,7 @@ No iTunes or Apple software required by ShuffleBooks.
 4. Add the three sample M4B files from test-books.
 5. Select Preview sync to inspect the candidate without writing.
 6. Only if willing to risk experimental device changes, select Sync books.
-   Choose a local backup folder and type SYNC. Never disconnect during writes.
+   Choose a local backup folder and click Confirm upload. Never disconnect during writes.
 7. Use Windows Safely Remove Hardware before unplugging.
 8. Test chapter navigation, switching books, independent resume positions,
    power-off resume, and VoiceOver. See HARDWARE_TEST.md for details.

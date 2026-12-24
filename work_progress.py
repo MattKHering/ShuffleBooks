@@ -46,6 +46,30 @@ def digest(path,work=None):
             work.advance(len(block))
         return h.hexdigest()
 
+class Transfer:
+    """Only bytes written to device media files count toward this meter."""
+    def __init__(self,work,total,count):
+        self.work=work
+        self.notify=getattr(work.notify,"transfer",None)
+        self.total=total
+        self.count=count
+        self.written=0
+        self.verified=0
+        self.last=0
+        self.report("Starting",True)
+
+    def advance(self,n):
+        self.work.advance(n)
+        self.written+=n
+        self.report("Copying")
+
+    def report(self,phase,force=False):
+        if not self.notify:return
+        now=time.monotonic()
+        if not force and now-self.last<0.06:return
+        self.last=now
+        self.notify(phase,self.written,self.total,self.verified,self.count)
+
 def stream(src,dst,work):
     while block:=src.read(BLOCK):
         if dst.write(block)!=len(block):raise IOError("Incomplete file write")

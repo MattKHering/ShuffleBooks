@@ -11,7 +11,7 @@ No Apple software, installation, account or internet is required.
    regardless of row selection. Confirm the retained count includes Alpha
    and your music. Expect zero duplicates on the first run. Stop on errors.
 4. Upload > Add Bravo and Charlie. Choose a local folder with space for a
-   full backup plus staging. Type SYNC. Wait for 2 added, 0 skipped.
+   full backup plus staging. Click Confirm upload. Wait for 2 added, 0 skipped.
    Save the new automatic backup path. It includes Alpha and its progress.
    Never unplug during writes. Use Windows Safely Remove Hardware.
 5. Select Alpha first and check its position against your note. Confirm an
@@ -26,7 +26,7 @@ If anything fails, stop and keep the staging folder and backups. To undo
 this sync, reconnect the same Shuffle under the same drive letter. Recovery
 > Restore original backup > select the NEW automatic ShuffleBooks-backup
 folder containing verified.json, added.json and device. Choose a separate
-PC folder for a safety copy and type RESTORE. Wait for verification, then
+PC folder for a safety copy and click Confirm restore. Wait for verification, then
 eject. This rolls playback progress back to the time of the backup.
 Do not select the older pre-Alpha backup to undo only this step.
 

@@ -12,8 +12,7 @@ Do not test on the only copy of valuable music. Close other device managers.
 3. Upload > Preview sync. Alpha is preselected. Choose a PC folder.
    Check the retained count against your library. Stop on any error,
    unexpected count, missing database or unsupported layout.
-4. Upload > Sync Alpha (experimental). Choose a local PC folder and type
-   SYNC. Wait for one added book. Keep the automatic ShuffleBooks-backup-
+4. Upload > Sync Alpha (experimental). Choose a local PC folder and click Confirm upload. Wait for one added book. Keep the automatic ShuffleBooks-backup-
    folder containing verified.json, added.json and device. This is the
    preferred rollback copy. Never disconnect during an operation.
 5. Safely eject using Windows. Check an existing song first. In play-in-order
@@ -26,7 +25,7 @@ Do not test on the only copy of valuable music. Close other device managers.
 Recovery
 Reconnect the same device on the same drive letter. Recovery > Restore
 original backup. Choose the automatic pre-sync backup folder itself, then
-a separate local destination for the safety backup. Type RESTORE. Wait for
+a separate local destination for the safety backup. Click Confirm restore. Wait for
 verification and eject. Restore replaces changed iPod_Control files including
 playback progress. It removes only matching recorded additions. An older
 backup with no added.json leaves extra files on disk, possibly unindexed.
