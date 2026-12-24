@@ -58,7 +58,10 @@ def parse(data):
             track_number=num(pos+316,2), disc_number=num(pos+318,2),
             dbid=f"{num(pos+328,8):016x}"))
     playlists = []
-    for pos,size in records(ph,b"hphs",pc,20,b"lphs",44):
+    playlist_table = num(ph+4)-4*pc
+    if playlist_table not in (20,68):
+        raise DatabaseError("Unsupported playlist header layout")
+    for pos,size in records(ph,b"hphs",pc,playlist_table,b"lphs",44):
         count=num(pos+8)
         if count > (size-44)//4:
             raise DatabaseError("Invalid playlist track count")
